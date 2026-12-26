@@ -34,20 +34,24 @@ toggle individual legs, payoff, strikes and break-even prices. Clear
 
 Choose **Strategies → FEM playground** to explore simulated Black–Scholes
 call premiums and a separate lognormal forecast. The market, forecast and
-strike grid are shared across two modes.
+strike grid are shared across two modes. Set the entry fee per call and the
+full bid–ask spread as a percentage of midpoint. Both default to zero.
+The app nets calls by strike, buys at the ask and sells at the bid.
+The fee applies on both sides, once at entry. All portfolio P&L includes
+these costs. Unit hat edges and shape efficiency use midpoints.
 
 - **Manual** lets you edit signed payoff heights. The boundary heights stay at zero.
 - **Optimal** maximises expected profit with two choices. **Trading limits**
   caps the absolute net number of calls at each strike and the worst
   portfolio loss at expiration, including the net premium. Quantities may be
-  fractional. **Max gross purchase cost** caps premiums paid for long calls
+  fractional. **Max gross purchase cost** caps spending on long calls including fees
   without deducting sale proceeds. Enable **Limit gross purchase cost** to set it.
   The model ignores margin requirements. **L² norm**
-  limits gross payoff size only.
+  optimises before costs and limits gross payoff size only.
 
 Switching modes preserves your edits and limits. Changing the grid resets the
 manual weights. **Replicating calls and unit hats** shows the positions for
 the active mode. In **Optimal**, open **Densities & payoff shape** to
 overlay the manual payoff. **Match market assumptions** sets the forecast
 mean to spot and uses the market volatility. All shapes then have zero
-expected profit under the assumed zero rates and frictionless trading.
+expected profit before trading costs.

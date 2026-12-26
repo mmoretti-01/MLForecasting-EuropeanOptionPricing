@@ -29,8 +29,8 @@ def plot_comparison(basis, weights, mode, forecast, market, edge):
     error.metric("Projection error", f"{np.sqrt(residual / total):.2%}" if total > 0 else "—")
     if mode == "Manual":
         best = basis.norm(weights) * basis.norm(projection)
-        details.metric("Shape efficiency", f"{weights @ edge / best:.1%}" if best > 0 else "—",
-                       help="Expected profit divided by the best possible at your current payoff norm.")
+        details.metric("Shape efficiency before costs", f"{weights @ edge / best:.1%}" if best > 0 else "—",
+                       help="Expected profit relative to the best at your payoff norm, both before execution costs.")
     else:
         overlay = details.checkbox("Overlay my manual payoff")
 

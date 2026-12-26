@@ -51,7 +51,7 @@ def manual_weights(basis):
     return st.session_state.fem_manual
 
 
-def optimised_weights(basis, edge, unit_costs, premiums):
+def optimised_weights(basis, edge, unit_costs, premiums, fee, spread):
     st.session_state.fem_initial = None
     methods = ("Trading limits", "L² norm")
     method = st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
@@ -65,39 +65,50 @@ def optimised_weights(basis, edge, unit_costs, premiums):
         budget = None
         if limit:
             budget = st.number_input("Max gross purchase cost", min_value=0.0, value=st.session_state.get("fem_budget", 1000.0), step=100.0,
-                                     key="fem_budget_input", help="Only purchased calls count. Selling calls does not increase this budget.")
+                                     key="fem_budget_input", help="Includes ask prices and fees on purchases. Sales do not increase this budget.")
             st.session_state.fem_budget = budget
         st.session_state.fem_quantity = quantity
         st.session_state.fem_loss = loss
-        weights = constrained_weights(basis, edge, unit_costs, quantity, loss, premiums=premiums, max_purchase=budget)
+        weights = constrained_weights(basis, edge, unit_costs, quantity, loss, premiums=premiums, max_purchase=budget, fee=fee, spread=spread)
+        if fee or spread:
+            baseline = constrained_weights(basis, edge, unit_costs, quantity, loss, premiums=premiums, max_purchase=budget)
+            st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline @ edge:,.2f}.")
+        if np.allclose(weights, 0):
+            st.info("No trade is optimal under these assumptions and limits.")
         st.caption(f"Largest position: {np.max(np.abs(basis.B @ weights)):.4g} calls. Limits apply to long and short positions. Fractional calls are allowed.")
     else:
         radius = st.number_input("L² norm limit R", min_value=0.0, value=st.session_state.get("fem_radius", 100000.0), step=10000.0, key="fem_limit")
         st.session_state.fem_radius = radius
         weights = optimal_weights(basis, edge, radius)
-        st.caption("R controls payoff size. Entry cost and maximum loss are unconstrained.")
+        st.caption("L² optimises the shape at midpoint prices. Reported P&L includes execution costs. Trading limits do not apply.")
 
     rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": np.r_[0, weights, 0],
-                         "Call quantity": basis.B @ weights, "Unit profit": np.r_[np.nan, edge, np.nan]})
+                         "Call quantity": basis.B @ weights, "Midpoint edge": np.r_[np.nan, edge, np.nan]})
     columns = {"Payoff height": st.column_config.NumberColumn(format="%.2f", help="Gross payoff at this strike, before premiums."),
                "Call quantity": st.column_config.NumberColumn(format="%.5f", help="Positive buys calls, negative sells calls."),
-               "Unit profit": st.column_config.NumberColumn(help="Expected profit per unit hat. There are no hats at the outer strikes.")}
+               "Midpoint edge": st.column_config.NumberColumn(help="Expected profit per unit hat before fees and spread. There are no hats at the outer strikes.")}
     st.dataframe(rows, column_config=columns, hide_index=True, width="stretch", height=280)
     return weights
 
 
-def show_metrics(basis, weights, cost, payoff, premiums):
+def show_metrics(basis, weights, payoff, premiums, fee, half_spread):
     heights = np.r_[0, weights, 0]
     quantities = basis.B @ weights
+    purchases = (premiums + half_spread + fee) @ np.maximum(quantities, 0)
+    proceeds = (premiums - half_spread - fee) @ np.maximum(-quantities, 0)
+    cost = purchases - proceeds
     left, right = st.columns(2)
     left.metric("Expected profit", f"{payoff - cost:,.2f}", help="Forecast average of your P&L across all expiration prices.")
     right.metric("Net entry cost", f"{cost:,.2f}", help="A negative cost means you receive a credit.")
-    left.metric("Gross purchase cost", f"{premiums @ np.maximum(quantities, 0):,.2f}")
-    right.metric("Sale proceeds", f"{premiums @ np.maximum(-quantities, 0):,.2f}")
+    left.metric("Gross purchase cost", f"{purchases:,.2f}", help="Ask prices plus buying fees.")
+    right.metric("Sale proceeds", f"{proceeds:,.2f}", help="Bid prices less selling fees.")
+    left.metric("Entry fees", f"{fee * np.abs(quantities).sum():,.2f}")
+    right.metric("Spread cost", f"{half_spread @ np.abs(quantities):,.2f}")
     left.metric("Maximum profit", f"{max(0, heights.max() - cost):,.2f}", help="Best P&L at a single expiration price.")
     right.metric("Maximum loss", f"{max(0, cost - heights.min()):,.2f}")
     left.metric("Expected payoff", f"{payoff:,.2f}")
     right.metric("L² norm", f"{basis.norm(weights):,.2f}")
+    return cost
 
 
 def render_fem_page():
@@ -107,12 +118,15 @@ def render_fem_page():
     market_vol = st.sidebar.number_input("Implied volatility (% annual)", min_value=0.1, max_value=300.0, value=60.0, step=1.0) / 100
     days = st.sidebar.number_input("Days to expiration", min_value=1, max_value=730, value=30)
     years = days / 365
-    st.sidebar.caption("Black–Scholes call premiums with zero interest and no trading costs.")
+    st.sidebar.caption("Black–Scholes midpoints with zero interest.")
+    fee = st.sidebar.number_input("Entry fee per call", min_value=0.0, value=0.0, step=0.01, help="Charged on both purchases and sales after netting by strike.")
+    spread = st.sidebar.number_input("Full bid–ask spread (%)", min_value=0.0, max_value=200.0, value=0.0, step=0.1,
+                                     help="A 2% spread places the bid 1% below midpoint and the ask 1% above.") / 100
 
     st.sidebar.subheader("My lognormal forecast")
     if st.sidebar.checkbox("Match market assumptions"):
         mean, forecast_vol = spot, market_vol
-        st.sidebar.caption("With identical assumptions, every shape should have zero expected profit.")
+        st.sidebar.caption("At matching forecasts, expected profit equals zero before costs. Any execution costs reduce it.")
     else:
         mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=95000.0)
         forecast_vol = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
@@ -128,6 +142,7 @@ def render_fem_page():
     st.sidebar.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes. Changing the grid resets manual weights.")
 
     premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
+    half_spread = premiums * spread / 2
     g = forecast_payoffs(basis, mean, forecast_vol, years)
     unit_costs = basis.B.T @ premiums
     # Identical densities have zero edge. Do not optimise quadrature noise.
@@ -145,23 +160,20 @@ def render_fem_page():
             weights = manual_weights(basis)
         else:
             try:
-                weights = optimised_weights(basis, edge, unit_costs, premiums)
+                weights = optimised_weights(basis, edge, unit_costs, premiums, fee, spread)
             except ValueError as error:
                 st.error(f"Could not optimise the portfolio. {error}")
                 return
 
-    cost = weights @ unit_costs
     with results:
         st.markdown(f"**{mode} portfolio**")
-        show_metrics(basis, weights, cost, weights @ g, premiums)
-        if mode == "Optimal":
-            if np.allclose(edge, 0, atol=1e-12):
-                st.info("All shapes have effectively zero expected profit. The optimiser returns zero weights.")
+        cost = show_metrics(basis, weights, weights @ g, premiums, fee, half_spread)
 
     with st.expander("Replicating calls and unit hats"):
-        st.caption("Positive quantities buy calls. Negative quantities sell them. Unit profit is the expected profit from one long hat.")
-        calls = pd.DataFrame({"Strike": basis.strikes, "Call premium": premiums, "Call quantity": basis.B @ weights,
-                              "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Unit profit": np.r_[np.nan, edge, np.nan]})
+        st.caption("Positive quantities buy calls. Negative quantities sell them. Quotes exclude fees. Hat costs and edges use midpoints before trading costs.")
+        calls = pd.DataFrame({"Strike": basis.strikes, "Bid": premiums - half_spread, "Midpoint": premiums, "Ask": premiums + half_spread,
+                              "Call quantity": basis.B @ weights,
+                              "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
     distribution = price_distribution(mean, forecast_vol, years)

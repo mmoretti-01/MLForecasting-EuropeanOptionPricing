@@ -20,7 +20,7 @@ def plot_experiment(basis, weights, distribution, cost, edge):
     pnl = payoff - cost
     weighted = density * pnl
 
-    titles = ["Forecast density", "P&L (blue) and payoff (dashed)" if show_payoff else "Profit at expiration", "Probability-weighted P&L", "Expected profit per unit hat"]
+    titles = ["Forecast density", "P&L (blue) and payoff (dashed)" if show_payoff else "Profit at expiration", "Probability-weighted P&L", "Midpoint edge per unit hat"]
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.085, subplot_titles=titles)
     fig.add_scatter(x=prices, y=density, name="Density", mode="lines", fill="tozeroy", line_color="#0d9488", row=1, col=1)
     if show_hats:
@@ -54,4 +54,4 @@ def plot_experiment(basis, weights, distribution, cost, edge):
     fig.update_yaxes(rangemode="tozero")
     st.plotly_chart(fig, width="stretch")
     st.caption("The signed area under weighted P&L gives expected profit. The chart spans at least 99% of forecast probability. Calculations include the tails.")
-    st.caption("Each bar shows expected profit from buying one unit hat before applying your weights. Selling reverses its sign under these assumptions.")
+    st.caption("Bars show expected profit per long hat before fees and spread. Portfolio P&L includes costs on net calls at each strike.")

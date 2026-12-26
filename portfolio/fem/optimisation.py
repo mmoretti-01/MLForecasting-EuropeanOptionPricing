@@ -2,7 +2,7 @@
 
 import numpy as np
 from scipy.optimize import linprog
-from scipy.sparse import bmat, eye, vstack
+from scipy.sparse import eye, hstack
 from scipy.sparse.linalg import spsolve
 
 
@@ -19,35 +19,36 @@ def optimal_weights(basis, e, R):
     return R * direction / basis.norm(direction)
 
 
-def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premiums=None, max_purchase=None):
-    """Limit call quantities, expiry loss and optionally premiums spent on long calls."""
-    if max_quantity < 0 or max_loss < 0 or (max_purchase is not None and max_purchase < 0):
-        raise ValueError("Trading limits must be nonnegative.")
+def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premiums=None, max_purchase=None, fee=0, spread=0):
+    """Maximise profit after a fee per call and a full spread expressed as a fraction of midpoint."""
+    if min(max_quantity, max_loss, fee, spread) < 0 or (max_purchase is not None and max_purchase < 0):
+        raise ValueError("Trading limits and costs must be nonnegative.")
+    if premiums is None and (max_purchase is not None or spread):
+        raise ValueError("Provide call midpoints for a purchase budget or spread.")
     if max_quantity == 0 or np.allclose(edge, 0, atol=1e-12):
         return np.zeros_like(edge, dtype=float)
 
-    # Both long and short calls must respect the same per-strike limit.
-    quantities = vstack([basis.B, -basis.B])
+    # Variables are payoff heights, calls bought and calls sold. Bw = buys - sales.
+    n, m = basis.B.shape
+    trades = hstack([basis.B, -eye(n), eye(n)])
+    bounds = [(None, None)] * m + [(0, max_quantity)] * (2 * n)
 
-    # Loss is entry cost minus height at each node. Both tails have height zero.
-    losses = np.vstack([unit_costs - np.eye(len(edge)), unit_costs])
-    A = vstack([quantities, losses])
-    b = np.r_[np.full(quantities.shape[0], max_quantity), np.full(losses.shape[0], max_loss)]
+    # Both sides pay the fee and half the spread relative to midpoint.
+    mid = np.zeros(n) if premiums is None else np.asarray(premiums)
+    charge = fee + mid * spread / 2
+    objective = np.r_[-np.asarray(edge), charge, charge]
+    cost = np.r_[unit_costs, charge, charge]
 
-    # linprog minimises, and the payoff heights may be negative.
-    objective = -np.asarray(edge)
-    bounds = [(None, None)] * len(edge)
+    # Loss is entry cost minus height at each interior strike, and entry cost in the tails.
+    losses = cost - np.eye(m, len(cost))
+    A = np.vstack([losses, cost])
+    b = np.full(m + 1, max_loss)
     if max_purchase is not None:
-        if premiums is None:
-            raise ValueError("A purchase budget requires call premiums at every strike.")
-        # Add one nonnegative variable per strike. Bw <= buys and premiums @ buys <= budget.
-        n = len(premiums)
-        A = bmat([[A, None], [basis.B, -eye(n)], [None, np.atleast_2d(premiums)]])
-        b = np.r_[b, np.zeros(n), max_purchase]
-        objective = np.r_[objective, np.zeros(n)]
-        bounds += [(0, None)] * n
+        purchases = np.r_[np.zeros(m), mid + charge, np.zeros(n)]
+        A = np.vstack([A, purchases])
+        b = np.r_[b, max_purchase]
 
-    result = linprog(objective, A_ub=A, b_ub=b, bounds=bounds)
+    result = linprog(objective, A_ub=A, b_ub=b, A_eq=trades, b_eq=np.zeros(n), bounds=bounds)
     if not result.success:
         raise ValueError(result.message)
-    return result.x[:len(edge)]
+    return result.x[:m]
