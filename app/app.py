@@ -15,7 +15,7 @@ if str(PROJECT_DIR) not in sys.path:
 from archive_page import render_archive_page
 from correlation_page import render_correlation_page
 from common import read_archive_info
-from ml_page import render_ml_page
+from forecasting.forecasting_page import render_forecasting_page
 from options_page import render_options_page
 from plot_page import render_plot_page
 from strategies.strategies_page import render_strategies_page
@@ -41,7 +41,7 @@ if mode == "Archive":
     render_archive_page()
     st.stop()
 
-market = st.sidebar.selectbox("Market", ("Stocks", "Crypto"))
+market = st.sidebar.selectbox("Market", ("Crypto", "Stocks"))
 data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
 if not data_file.exists():
     st.error(f"No saved {market.lower()} data. Open the Archive page and update it first.")
@@ -58,7 +58,7 @@ if not tickers:
     st.stop()
 
 if mode == "Forecasting":
-    render_ml_page(market, tickers, archive_info)
+    render_forecasting_page(market, tickers, archive_info)
 elif mode == "Correlations":
     render_correlation_page(data_file, archive_info)
 elif mode == "Plot":

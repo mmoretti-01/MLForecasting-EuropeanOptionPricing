@@ -1,0 +1,68 @@
+"""ML controls and walk-forward evaluation display."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+
+import streamlit as st
+
+from data.market_data import MarketData
+from data.providers.binance import DATA_FILE as CRYPTO_DATA_FILE
+from data.providers.yahoo import DATA_FILE as STOCK_DATA_FILE
+from ml.train_models import train_models
+from ml.evaluation.volatility_comparison import compare_volatility_horizons
+
+from heston_page import render_heston_forecasts
+from common import scaled_progress
+from forecasting.controls import forecast_controls
+from forecasting.results import render_ml_results, render_volatility_comparison
+from forecasting.storage import save_forecast
+
+
+def render_forecasting_page(market, tickers, archive_info):
+    with st.sidebar.expander("Prediction", expanded=True):
+        default_index = tickers.index("NVDA") if market == "Stocks" and "NVDA" in tickers else 0
+        target_ticker = st.selectbox("Target ticker", tickers, index=default_index)
+        tasks = ("direction", "return", "volatility", "volatility_comparison", "kou_parameters", "heston") if market == "Crypto" else ("direction", "return", "volatility")
+        labels = {"volatility_comparison": "Realized volatility comparison", "kou_parameters": "Kou parameter estimates", "heston": "Heston"}
+        task = st.selectbox("Prediction target", tasks, format_func=lambda value: labels.get(value, value.title()))
+    if task == "heston":
+        return render_heston_forecasts(target_ticker, archive_info)
+    forecast, validation, models, horizons, ready = forecast_controls(market, target_ticker, task, archive_info)
+    comparison_signature = (forecast, validation, models, archive_info["interval"], archive_info["end"], archive_info["rows"], tuple(horizons.items()))
+    if st.button("Run ML analysis", type="primary", disabled=not ready):
+        data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
+        log = StringIO()
+        progress_bar = st.progress(0, text="Starting ML analysis…")
+        status = st.empty()
+        report_model_progress = scaled_progress(progress_bar, status, 0.02, 0.99)
+        try:
+            with st.spinner("Running the model on saved market data…"), redirect_stdout(log), redirect_stderr(log):
+                data = MarketData(data_file)
+                if task == "volatility_comparison":
+                    results = compare_volatility_horizons(horizons, data, forecast, validation, models, progress_callback=report_model_progress)
+                else:
+                    results = train_models(data, forecast, validation, models, progress_callback=report_model_progress)
+            st.success("ML analysis complete")
+            scaled_progress(progress_bar, status, 0, 1)(1, "Complete")
+            if task == "volatility_comparison":
+                st.session_state["volatility_comparison_runs"] = results
+                st.session_state["volatility_comparison_signature"] = comparison_signature
+            else:
+                if task in ("volatility", "kou_parameters"):
+                    save_forecast(task, results)
+                    st.caption(f"Saved {target_ticker} for Option pricing in this session.")
+                render_ml_results(results)
+        except Exception as error:
+            st.error(f"The ML analysis could not be completed: {error}")
+        output = log.getvalue().strip()
+        if output:
+            with st.expander("Raw Python output"):
+                st.code(output)
+
+    if task == "volatility_comparison":
+        saved_signature = st.session_state.get("volatility_comparison_signature")
+        saved_results = st.session_state.get("volatility_comparison_runs")
+        if saved_results and saved_signature == comparison_signature:
+            render_volatility_comparison(saved_results)
+        elif saved_results:
+            st.info("The saved comparison used different settings. Run the analysis again to update the table.")

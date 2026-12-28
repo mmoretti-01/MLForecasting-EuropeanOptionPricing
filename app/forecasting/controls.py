@@ -1,32 +1,32 @@
-"""ML controls and walk-forward evaluation display."""
+"""Forecast models, input features and walk-forward settings."""
 
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import math
 
 import streamlit as st
 
-from data.market_data import MarketData
+from common import ML_FEATURES, slider_with_number
 from data.time_utils import bars_to_days, days_to_bars, interval_to_minutes
-from data.providers.binance import DATA_FILE as CRYPTO_DATA_FILE
-from data.providers.yahoo import DATA_FILE as STOCK_DATA_FILE
 from ml.settings import ForecastSettings, ModelSettings, ValidationSettings
-from ml.train_models import train_models
-from ml.evaluation.volatility_comparison import compare_volatility_horizons
-
-from heston_page import render_heston_forecasts
-from common import kou_controls, ML_FEATURES, MODELS_BY_TASK, render_ml_results, render_volatility_comparison, scaled_progress, slider_with_number
 
 
-def render_ml_page(market, tickers, archive_info=None):
-    with st.sidebar.expander("Prediction", expanded=True):
-        default_index = tickers.index("NVDA") if market == "Stocks" and "NVDA" in tickers else 0
-        target_ticker = st.selectbox("Target ticker", tickers, index=default_index)
-        tasks = ("direction", "return", "volatility", "volatility_comparison", "kou_parameters", "heston") if market == "Crypto" else ("direction", "return", "volatility")
-        labels = {"volatility_comparison": "Realized volatility comparison", "kou_parameters": "Kou parameter estimates", "heston": "Heston"}
-        task = st.selectbox("Prediction target", tasks, format_func=lambda value: labels.get(value, value.title()))
-    if task == "heston":
-        return render_heston_forecasts(target_ticker, archive_info)
+MODELS_BY_TASK = {
+    "direction": {"Logistic regression": "logistic_regression", "Decision tree": "decision_tree"},
+    "return": {"Linear regression": "linear_regression", "Decision tree": "decision_tree", "Random forest": "random_forest", "Gradient boosting": "gradient_boosting"},
+    "volatility": {"Linear regression": "linear_regression", "Decision tree": "decision_tree", "Random forest": "random_forest", "Gradient boosting": "gradient_boosting"},
+    "kou_parameters": {"Linear regression": "linear_regression", "Decision tree": "decision_tree", "Random forest": "random_forest"},
+}
+
+
+def kou_controls(interval_minutes, window_days, horizon_days):
+    minutes = [interval_minutes] + [m for m in (5, 15, 30, 60) if m > interval_minutes and m % interval_minutes == 0]
+    sampling = st.selectbox("Kou return interval (minutes)", minutes)
+    st.caption(f"Predict the {window_days}-day estimate ending {horizon_days} day(s) ahead. Each prediction uses the five current pricing parameters.")
+    return sampling // interval_minutes
+
+
+def forecast_controls(market, target_ticker, task, archive_info):
+    tickers = archive_info["tickers"]
+    horizons = {}
     interval = archive_info["interval"]
     interval_minutes = interval_to_minutes(interval)
     bars_per_day = days_to_bars(1, interval_minutes)
@@ -106,48 +106,7 @@ def render_ml_page(market, tickers, archive_info=None):
     forecast = ForecastSettings(target_ticker, model_task, horizon, volatility_window, tuple(selected_features), tuple(har_windows_days), kou_window_days=kou_window_days, kou_sample_bars=kou_sample_bars)
     validation = ValidationSettings(test_days, validation_folds, final_test_days)
     models = ModelSettings(model_names, tree_max_depth)
-    comparison_signature = (forecast, validation, models, interval, archive_info["end"], archive_info["rows"], tuple(horizons.items())) if task == "volatility_comparison" else None
-    if st.button("Run ML analysis", type="primary", disabled=(not selected_features and task != "kou_parameters") or not model_names or not has_enough_history or (task == "volatility_comparison" and not horizons)):
-        st.session_state.pop("last_holdout_volatility", None)
-        data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
-        log = StringIO()
-        progress_bar = st.progress(0, text="Starting ML analysis…")
-        status = st.empty()
-        report_model_progress = scaled_progress(progress_bar, status, 0.02, 0.99)
-        try:
-            with st.spinner("Running the model on saved market data…"), redirect_stdout(log), redirect_stderr(log):
-                data = MarketData(data_file)
-                if task == "volatility_comparison":
-                    results = compare_volatility_horizons(horizons, data, forecast, validation, models, progress_callback=report_model_progress)
-                else:
-                    results = train_models(data, forecast, validation, models, progress_callback=report_model_progress)
-            st.success("ML analysis complete")
-            scaled_progress(progress_bar, status, 0, 1)(1, "Complete")
-            if task == "volatility_comparison":
-                st.session_state.pop("last_holdout_volatility", None)
-                st.session_state.pop("last_holdout_kou", None)
-                st.session_state["volatility_comparison_runs"] = results
-                st.session_state["volatility_comparison_signature"] = comparison_signature
-            elif task in ("volatility", "kou_parameters"):
-                key = "last_holdout_volatility" if task == "volatility" else "last_holdout_kou"
-                st.session_state.pop("last_holdout_kou" if task == "volatility" else "last_holdout_volatility", None)
-                st.session_state[key] = {"target_ticker": target_ticker, "holdout": results.final_test.last_forecast, "horizon_days": results.final_test.horizon_days}
-            else:
-                st.session_state.pop("last_holdout_volatility", None)
-                st.session_state.pop("last_holdout_kou", None)
-            if task != "volatility_comparison":
-                render_ml_results(results)
-        except Exception as error:
-            st.error(f"The ML analysis could not be completed: {error}")
-        output = log.getvalue().strip()
-        if output:
-            with st.expander("Raw Python output"):
-                st.code(output)
-
-    if task == "volatility_comparison":
-        saved_signature = st.session_state.get("volatility_comparison_signature")
-        saved_results = st.session_state.get("volatility_comparison_runs")
-        if saved_results and saved_signature == comparison_signature:
-            render_volatility_comparison(saved_results)
-        elif saved_results:
-            st.info("The saved comparison used different settings. Run the analysis again to update the table.")
+    ready = has_enough_history and model_names and (selected_features or task == "kou_parameters")
+    if task == "volatility_comparison" and not horizons:
+        ready = False
+    return forecast, validation, models, horizons, bool(ready)

@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 
+from ml.prepare_data import prepare_features
 from ml.train_models import train_models
 
 
 def compare_volatility_horizons(horizons, market, forecast, validation, models, progress_callback=None):
+    shared_features = prepare_features(market, forecast)
     results = {}
     for position, (label, horizon) in enumerate(horizons.items()):
         def report_progress(fraction, message):
@@ -13,5 +15,5 @@ def compare_volatility_horizons(horizons, market, forecast, validation, models, 
                 progress_callback((position + fraction) / len(horizons), f"{label}: {message}")
 
         current = replace(forecast, horizon=horizon)
-        results[label] = train_models(market, current, validation, models, progress_callback=report_progress)
+        results[label] = train_models(market, current, validation, models, progress_callback=report_progress, shared_features=shared_features)
     return results

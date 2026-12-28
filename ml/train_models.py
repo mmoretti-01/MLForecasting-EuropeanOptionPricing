@@ -14,7 +14,7 @@ from ml.tasks.volatility import train_volatility
 from ml.evaluation.walk_forward import evaluate_walk_forward
 
 
-def train_models(market: MarketData, forecast: ForecastSettings, validation=ValidationSettings(), models=ModelSettings(), progress_callback=None):
+def train_models(market: MarketData, forecast: ForecastSettings, validation=ValidationSettings(), models=ModelSettings(), progress_callback=None, shared_features=None):
     if progress_callback:
         progress_callback(0.0, "Preparing the ML dataset")
     target_ticker = forecast.ticker
@@ -30,7 +30,7 @@ def train_models(market: MarketData, forecast: ForecastSettings, validation=Vali
     kou_estimation_window = forecast.kou_window_days * market.bars_per_day if task == "kou_parameters" else None
     kou_estimate_step = forecast.kou_step_days * market.bars_per_day if task == "kou_parameters" else None
     target = {"direction": "future_direction", "return": "future_return", "volatility": "future_volatility", "kou_parameters": list(KOU_TARGETS)}[task]
-    dataset = prepare_dataset(market, forecast, include_latest_kou=task == "kou_parameters")
+    dataset = prepare_dataset(market, forecast, include_latest_kou=task == "kou_parameters", shared_features=shared_features)
     if task == "kou_parameters":
         latest = dataset.tail(1)[["timestamp", "spot_price", *features]]
         print(f"Kou boundary hits over {dataset.attrs['window_count']} windows: {dataset.attrs['boundary_counts']}")

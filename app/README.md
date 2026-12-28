@@ -18,9 +18,16 @@ history to keep. Plot and ML pages read the saved archive, so run **Update
 archive** there when you want to download or extend data. For ML, a progress
 bar reports completed validation and final test runs. Option pricing separates
 Black–Scholes implied volatility from Black–Scholes, Kou and Heston model values.
-Choose **Forecasting → Crypto → Heston** to compare historical
-variance forecasts and inspect daily estimates. Choose **Option pricing → Heston**
-to price from a historical estimate, ML forecast or manual inputs.
+Under **Forecasting**, run **Volatility** for Black–Scholes, **Kou parameter
+estimates** for Kou, or **Heston → Parameter estimates** for Heston. The
+session keeps the latest successful run for each of these three tasks.
+Changing ticker and running the same task replaces its previous result.
+Volatility comparisons and accumulated variance forecasts stay separate.
+
+Under **Option pricing**, choose the matching model and **Saved forecast**.
+Check the ticker, pricing date and expiry before comparing quotes. Kou also
+offers the latest saved bar, and Heston lets you select a valid test date.
+Manual pricing and historical Heston estimates work without a saved forecast.
 
 Choose **Strategy** for manual expiration analysis without an archive.
 Start with a covered call, protective put, long straddle or an empty custom

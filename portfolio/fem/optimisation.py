@@ -1,6 +1,6 @@
 """Maximise expected profit under a payoff norm or trading limits."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import clarabel
 import numpy as np
@@ -93,10 +93,22 @@ def _solve(basis, market, forecast, limits, edge, unit_costs):
         raise ValueError("A risk limit requires a nonnegative standard deviation and the weighted mass matrix.")
     if max_std == 0:
         return np.zeros_like(edge, dtype=float), None
+    weights, problem = _linear_solution(basis, market, limits, edge, unit_costs)
+    if max_std is None or problem is None:
+        return weights, 0.0
+    covariance = forecast.covariance
+    if weights @ covariance @ weights <= max_std**2:
+        return weights, 0.0
+    solve = _risk_solver(*problem, covariance)
+    return solve(max_std)
+
+
+def _linear_solution(basis, market, limits, edge, unit_costs):
+    """Solve without a risk cap and keep the constraints for tighter budgets."""
     if min(limits.max_quantity, limits.max_loss, market.fee, market.spread) < 0 or (limits.max_purchase is not None and limits.max_purchase < 0):
         raise ValueError("Trading limits and costs must be nonnegative.")
     if limits.max_quantity == 0 or np.allclose(edge, 0, atol=1e-12):
-        return np.zeros_like(edge, dtype=float), 0.0
+        return np.zeros_like(edge, dtype=float), None
 
     # Variables are payoff heights, calls bought and calls sold. Bw = buys - sales.
     n, m = basis.B.shape
@@ -120,20 +132,11 @@ def _solve(basis, market, forecast, limits, edge, unit_costs):
     result = linprog(objective, A_ub=A, b_ub=b, A_eq=trades, b_eq=np.zeros(n), bounds=bounds)
     if not result.success:
         raise ValueError(result.message)
-    weights = result.x[:m]
-    if max_std is None:
-        return weights, 0.0
-
-    # Keep the linear solution when the risk budget already covers it.
-    covariance = forecast.covariance
-    if weights @ covariance @ weights <= max_std**2:
-        return weights, 0.0
-
-    return risk_limited_solution(objective, trades, A, b, limits.max_quantity, covariance, max_std)
+    return result.x[:m], (objective, trades, A, b, limits.max_quantity)
 
 
-def risk_limited_solution(objective, trades, A, b, max_quantity, covariance, max_std):
-    """Clarabel solves the same linear constraints plus ||R w|| <= max_std."""
+def _risk_solver(objective, trades, A, b, max_quantity, covariance):
+    """Prepare the common matrix once. Only the risk cap changes along the frontier."""
     n = trades.shape[0]
     m = len(covariance)
     size = len(objective)
@@ -151,23 +154,36 @@ def risk_limited_solution(objective, trades, A, b, max_quantity, covariance, max
     risk = np.zeros((m + 1, size))
     risk[1:, :m] = -R
     matrix = vstack([trades, limits, risk], format="csc")
-    rhs = np.r_[np.zeros(n), upper, max_std, np.zeros(m)]
     cones = [clarabel.ZeroConeT(n), clarabel.NonnegativeConeT(len(upper)), clarabel.SecondOrderConeT(m + 1)]
     settings = clarabel.DefaultSettings()
     settings.verbose = False
-    result = clarabel.DefaultSolver(csc_matrix((size, size)), objective, matrix, rhs, cones, settings).solve()
-    if result.status not in (clarabel.SolverStatus.Solved, clarabel.SolverStatus.AlmostSolved):
-        raise ValueError(f"Risk optimisation failed ({result.status}).")
+    def solve(max_std):
+        rhs = np.r_[np.zeros(n), upper, max_std, np.zeros(m)]
+        result = clarabel.DefaultSolver(csc_matrix((size, size)), objective, matrix, rhs, cones, settings).solve()
+        if result.status not in (clarabel.SolverStatus.Solved, clarabel.SolverStatus.AlmostSolved):
+            raise ValueError(f"Risk optimisation failed ({result.status}).")
 
-    # The cone multiplier prices one unit of standard deviation. V = max_std².
-    multiplier = result.z[-m - 1] / (2 * max_std)
-    return np.array(result.x[:m]), multiplier
+        # The cone multiplier prices one unit of standard deviation. V = max_std².
+        multiplier = result.z[-m - 1] / (2 * max_std)
+        return np.array(result.x[:m]), multiplier
+
+    return solve
 
 
 def efficient_frontier(basis, market, forecast, limits, extra_risks=()):
     """Vary only the risk budget, including the comparison portfolios' risk levels."""
-    best = optimise(basis, market, forecast, replace(limits, max_std=None))
+    unit_costs = basis.B.T @ market.premiums
+    edge = forecast.g - unit_costs
+    weights, problem = _linear_solution(basis, market, limits, edge, unit_costs)
+    best = evaluate(basis, market, forecast, weights, 0.0)
     end = best.standard_deviation
+    if end == 0:
+        return [best]
+
     caps = np.unique(np.clip(np.r_[np.linspace(0, end, 21), extra_risks], 0, end))
-    points = [optimise(basis, market, forecast, replace(limits, max_std=cap)) for cap in caps[:-1]]
+    solve = _risk_solver(*problem, forecast.covariance)
+    points = [evaluate(basis, market, forecast, np.zeros_like(weights))]
+    for cap in caps[1:-1]:
+        weights, multiplier = solve(cap)
+        points.append(evaluate(basis, market, forecast, weights, multiplier))
     return points + [best]

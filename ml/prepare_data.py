@@ -6,7 +6,7 @@ import pandas as pd
 from analysis.candle_features import add_candle_features
 from data.market_data import MarketData
 from data.time_utils import interval_to_minutes
-from ml.datasets.features import build_past_features
+from ml.datasets.features import build_past_features, past_realized_volatility
 from ml.datasets.kou import prepare_kou_dataset
 from ml.datasets.targets import add_future_target
 from ml.settings import ForecastSettings
@@ -38,29 +38,47 @@ def feature_history(ticker, features, window, interval, data_file, dates):
     return frame
 
 
-def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_latest_kou=False):
+def prepare_features(market, forecast):
+    """Build the historical inputs shared across forecast horizons."""
     ticker = forecast.ticker
-    task = forecast.task
-    horizon = forecast.horizon
     required = set(forecast.features)
     related = tuple(name for name in market.tickers if name != ticker and f"correlation_{name.lower()}" in required)
     prices, timestamps, candles = load_prices(market, ticker, related)
     interval_minutes = interval_to_minutes(market.interval)
+    har_windows = forecast.har_windows_days if forecast.task == "volatility" else ()
+    if forecast.task == "volatility":
+        required.discard("past_realized_volatility")
+        required.add("ewma_variance")
+        required.update(f"har_rv_{days}d" for days in har_windows)
+
+    frame = build_past_features(prices, timestamps, ticker, related, forecast.window, forecast.horizon, interval_minutes, har_windows, required)
+    add_candle_features(frame, candles, required, forecast.window)
+    return frame
+
+
+def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_latest_kou=False, shared_features=None):
+    ticker = forecast.ticker
+    task = forecast.task
+    horizon = forecast.horizon
+    interval_minutes = interval_to_minutes(market.interval)
     bar_duration = pd.Timedelta(minutes=interval_minutes)
 
     if task == "kou_parameters":
+        prices, timestamps, _ = load_prices(market, ticker, ())
         window = forecast.kou_window_days * market.bars_per_day
         step = forecast.kou_step_days * market.bars_per_day
         return prepare_kou_dataset(prices, timestamps, ticker, interval_minutes, bar_duration, horizon, window, step, include_latest_kou, forecast.kou_sample_bars)
 
-    har_windows_days = forecast.har_windows_days if task == "volatility" else ()
+    frame = prepare_features(market, forecast) if shared_features is None else shared_features.copy(deep=False)
+    timestamps = pd.DatetimeIndex(frame["timestamp"])
+    required = set(forecast.features)
     if task == "volatility":
+        log_returns = np.log1p(frame["simple_return"].to_numpy()[1:])
+        frame["past_realized_volatility"] = past_realized_volatility(log_returns, horizon)
         required.update(["simple_return", "past_realized_volatility", "ewma_variance"])
-        required.update(f"har_rv_{days}d" for days in har_windows_days)
+        required.update(f"har_rv_{days}d" for days in forecast.har_windows_days)
 
-    frame = build_past_features(prices, timestamps, ticker, related, forecast.window, horizon, interval_minutes, har_windows_days, required)
-    add_candle_features(frame, candles, required, forecast.window)
-    frame = add_future_target(frame, prices[ticker], timestamps, horizon, bar_duration, task)
+    frame = add_future_target(frame, frame["spot_price"].to_numpy(), timestamps, horizon, bar_duration, task)
     required.add(f"future_{task}")
     unknown = required.difference(frame.columns)
     if unknown:

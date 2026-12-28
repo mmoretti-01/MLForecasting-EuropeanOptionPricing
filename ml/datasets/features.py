@@ -15,15 +15,11 @@ def past_realized_volatility(returns, window_bars, days=1):
 
 
 def past_har_variance(returns, days, bars_per_day):
-    cumulative_squared_returns = np.r_[0, np.cumsum(returns**2)]
-    daily_variance = np.full(len(returns), np.nan)
-    daily_variance[bars_per_day:] = cumulative_squared_returns[bars_per_day + 1:] - cumulative_squared_returns[1:-bars_per_day]
-    values = np.zeros(len(returns))
-    for offset in range(days):
-        shift = offset * bars_per_day
-        values[shift:] += np.nan_to_num(daily_variance[:len(values) - shift])
-    values[:days * bars_per_day] = np.nan
-    return values / days
+    window = days * bars_per_day
+    cumulative = np.cumsum(returns**2)
+    values = np.full(len(returns), np.nan)
+    values[window:] = (cumulative[window:] - cumulative[:-window]) / days
+    return values
 
 
 def build_past_features(prices, timestamps, target_ticker, related_tickers, window, horizon, interval_minutes, har_windows_days, required=None):

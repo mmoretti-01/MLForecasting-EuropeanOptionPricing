@@ -19,7 +19,7 @@ def break_even_label(low, high):
 
 
 def render_strategies_page():
-    mode = st.sidebar.radio("Strategy mode", ("Portfolio editor", "FEM playground"))
+    mode = st.sidebar.radio("Strategy mode", ("FEM playground", "Portfolio editor"))
     if mode == "FEM playground":
         st.subheader("FEM playground")
         return render_fem_page()

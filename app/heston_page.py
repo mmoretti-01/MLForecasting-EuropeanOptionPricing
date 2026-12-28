@@ -7,11 +7,20 @@ import streamlit as st
 from data.market_data import MarketData
 from data.time_utils import interval_to_minutes
 from common import read_archive_info
+from forecasting.storage import HestonForecast, load_forecast, save_forecast
 from data.providers.binance import DATA_FILE
 from ml.tasks.heston import compare_heston_forecasts, forecast_heston_parameters
 from options.heston.forecast import backtest_heston
 from options.heston.parameters import HestonParameters
 from options.heston.pricing import european_price
+
+
+@st.cache_data(max_entries=8, show_spinner="Estimating Heston parameters…")
+def cached_heston_history(ticker, minutes, window, horizon, block, mode, parameter_targets, max_lag, archive_mtime):
+    # The archive modification time invalidates the cache after an update.
+    prices = MarketData(DATA_FILE).close(ticker)
+    estimates = backtest_heston(prices, minutes, window, horizon, block, mode, parameter_targets=parameter_targets, max_lag_hours=max_lag)
+    return estimates, prices.loc[estimates.index]
 
 
 def heston_history(ticker, archive, parameter_targets=False):
@@ -31,8 +40,7 @@ def heston_history(ticker, archive, parameter_targets=False):
     maximum = archive["days"] - horizon
     window = st.sidebar.number_input(label, 3, maximum, min(90, maximum))
     st.sidebar.caption("Each day we estimate four parameters together. Initial variance uses only the last complete block.")
-    prices = MarketData(DATA_FILE).close(ticker)
-    estimates = backtest_heston(prices, minutes, window, horizon, block, mode, parameter_targets=parameter_targets, max_lag_hours=max_lag)
+    estimates, prices = cached_heston_history(ticker, minutes, window, horizon, block, mode, parameter_targets, max_lag, DATA_FILE.stat().st_mtime_ns)
     missing = estimates.initial_variance.isna().sum()
     if missing:
         st.warning(f"Skipped {missing} daily fits with unreliable or undefined estimates. Try a different variance block or window.")
@@ -90,12 +98,15 @@ def render_heston_forecasts(ticker, archive):
     try:
         target = st.sidebar.radio("Heston target", ("Accumulated variance", "Parameter estimates"))
         parameters = target == "Parameter estimates"
-        estimates, horizon, block, _ = heston_history(ticker, archive, parameter_targets=parameters)
+        estimates, horizon, block, prices = heston_history(ticker, archive, parameter_targets=parameters)
         test_days = st.sidebar.number_input("Test period (daily origins)", 1, len(estimates), min(30, len(estimates)))
         models = st.sidebar.multiselect("Parameter models" if parameters else "Additional variance forecasts", ("linear_regression", "decision_tree", "random_forest"), default=("decision_tree",) if parameters else ())
         depth = st.sidebar.number_input("Tree max depth", 1, 10, 3) if any(name != "linear_regression" for name in models) else 3
         if parameters:
             actual, predictions = forecast_heston_parameters(estimates, horizon, test_days, models, depth)
+            saved = HestonForecast(ticker, horizon, block, estimates.loc[actual.index], prices.loc[actual.index], predictions)
+            save_forecast("heston", saved)
+            st.caption(f"Saved {ticker} parameter forecasts for Option pricing in this session.")
             show_parameter_forecasts(actual, predictions, horizon)
             return show_estimate(estimates.loc[actual.index[-1]], block)
         forecasts = compare_heston_forecasts(estimates, horizon, test_days, models, depth)
@@ -120,30 +131,33 @@ def render_heston_forecasts(ticker, archive):
 
 
 def render_heston_options(option_type):
-    source = st.sidebar.radio("Parameter source", ("Historical estimates", "ML forecast", "Manual inputs"))
+    source = st.sidebar.radio("Parameter source", ("Saved forecast", "Manual inputs", "Historical estimates"))
     try:
         if source != "Manual inputs":
-            if not DATA_FILE.exists():
-                st.info("Save a crypto archive first.")
-                return
-            archive = read_archive_info(DATA_FILE)
-            ticker = st.sidebar.selectbox("Underlying", archive["tickers"])
-            estimates, days, block, prices = heston_history(ticker, archive, parameter_targets=source == "ML forecast")
-            valid = estimates.dropna(subset=["initial_variance"])
-            if source == "ML forecast":
-                model = st.sidebar.selectbox("Forecast model", ("decision_tree", "linear_regression", "random_forest"), format_func=lambda name: name.replace("_", " ").title())
-                depth = st.sidebar.number_input("Tree max depth", 1, 10, 3) if model != "linear_regression" else 3
-                test_days = st.sidebar.number_input("Test period (daily origins)", 1, len(estimates), min(30, len(estimates)))
-                _, predictions = forecast_heston_parameters(estimates, days, test_days, [model], depth)
-                valid = estimates.loc[predictions[model].index]
-                st.sidebar.caption("Choose a historical test date. The model trains once on outcomes known by the start of the test period.")
+            if source == "Saved forecast":
+                saved = load_forecast("heston")
+                if saved is None:
+                    st.info("Open Forecasting, choose Heston and select Parameter estimates first.")
+                    return
+                valid, prices = saved.estimates, saved.prices
+                days, block = saved.horizon_days, saved.block_hours
+                st.sidebar.caption(f"{saved.ticker} · {days}-day forecast")
+                model = st.sidebar.selectbox("Use forecast from", tuple(saved.predictions), format_func=lambda name: name.replace("_", " ").title())
+            else:
+                if not DATA_FILE.exists():
+                    st.info("Save a crypto archive first.")
+                    return
+                archive = read_archive_info(DATA_FILE)
+                ticker = st.sidebar.selectbox("Underlying", archive["tickers"])
+                estimates, days, block, prices = heston_history(ticker, archive)
+                valid = estimates.dropna(subset=["initial_variance"])
             date = st.sidebar.selectbox("Pricing date (UTC)", valid.index[::-1], format_func=lambda t: t.strftime("%Y-%m-%d %H:%M"))
             row = valid.loc[date]
             spot = float(prices.at[date])
             historical = HestonParameters(**row[list(HestonParameters.__annotations__)].to_dict())
             parameters = historical
-            if source == "ML forecast":
-                inputs = predictions[model].loc[date].copy()
+            if source == "Saved forecast":
+                inputs = saved.predictions[model].loc[date].copy()
                 inputs["initial_variance"] = historical.initial_variance
                 parameters = HestonParameters(**inputs.to_dict())
                 st.caption("Variance comes from the pricing date. The four structural estimates forecast for expiry are held constant over the option lifetime.")
@@ -166,11 +180,11 @@ def render_heston_options(option_type):
         st.metric(f"Heston {option_type} model value", f"{price:.4f}")
         if quote:
             st.metric("Model value minus quote", f"{price - quote:+.4f}")
-        if source == "ML forecast":
+        if source == "Saved forecast":
             baseline = european_price(spot, strike, days / 365, rate, historical, option_type)
             st.metric("Historical Heston value", f"{baseline:.4f}")
-            st.caption(f"ML minus historical value {price - baseline:+.4f}. Half-life diagnostics below use the historical fit.")
+            st.caption(f"Forecast minus historical value {price - baseline:+.4f}. Half-life diagnostics below use the historical fit.")
         if source != "Manual inputs":
-            show_estimate(row, block, parameters if source == "ML forecast" else None)
+            show_estimate(row, block, parameters if source == "Saved forecast" else None)
     except (ValueError, ArithmeticError) as error:
         st.warning(str(error))

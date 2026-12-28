@@ -109,7 +109,7 @@ def show_metrics(basis, result):
 
 
 def render_fem_page():
-    mode = st.radio("Weight selection", ("Manual", "Optimal"), horizontal=True, label_visibility="collapsed")
+    mode = st.radio("Weight selection", ("Optimal", "Manual"), horizontal=True, label_visibility="collapsed")
     st.sidebar.subheader("Simulated market")
     spot = st.sidebar.number_input("Current spot", min_value=0.01, value=90000.0)
     market_vol = st.sidebar.number_input("Implied volatility (% annual)", min_value=0.1, max_value=300.0, value=60.0, step=1.0) / 100
@@ -194,12 +194,14 @@ def render_fem_page():
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    pricing_distribution = LognormalForecast(spot, market_vol, years).distribution
     analysis, comparison, frontier = st.tabs(["Portfolio P&L", "Densities & payoff shape", "Efficient frontier"], key="fem_tabs", on_change="rerun")
-    with analysis:
-        plot_experiment(basis, result.weights, distribution, result.costs.net, edge)
-    with comparison:
-        plot_comparison(basis, result.weights, mode, distribution, pricing_distribution, edge)
+    if analysis.open:
+        with analysis:
+            plot_experiment(basis, result.weights, distribution, result.costs.net, edge)
+    if comparison.open:
+        with comparison:
+            pricing_distribution = LognormalForecast(spot, market_vol, years).distribution
+            plot_comparison(basis, result.weights, mode, distribution, pricing_distribution, edge)
     if frontier.open:
         with frontier:
             plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)
