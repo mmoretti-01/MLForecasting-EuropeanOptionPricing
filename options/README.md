@@ -22,7 +22,7 @@ The calculator treats the forecasted rolling estimate at expiry as constant thro
 
 ## Heston estimates
 
-Choose **Machine learning → Crypto → Heston**. Use **Rolling** for a fixed number of trailing days or **Expanding** to start with that many days and retain all subsequent history. Estimates update once per day at the clock time of the last saved close. Only origins with a complete future outcome enter the backtest.
+Choose **Forecasting → Crypto → Heston**. Use **Rolling** for a fixed number of trailing days or **Expanding** to start with that many days and retain all subsequent history. Estimates update once per day at the clock time of the last saved close. Only origins with a complete future outcome enter the backtest.
 
 Each block sums squared log returns and multiplies by the number of blocks per year. The last block gives the initial variance proxy. The mean of block variance estimates θ. For κ we fit A exp(−κt) by least squares to positive-lag autocorrelations, using the full window mean and variance for normalization. Time t is in years. The free amplitude A allows the fitted curve to start below or above one at zero. It does not change the Heston dynamics. We use the new κ and the observed block variance dispersion to estimate ξ. Correlating block returns with variance surprises approximates ρ. Invalid fits are skipped and recorded in the table.
 
@@ -32,6 +32,6 @@ The variance half-life in days is 365 × ln(2) / κ. Divide the history length b
 
 The chart compares total variance over the forecast horizon against the sum of subsequent squared log returns. Persistence holds the last block rate constant. Optional regressors use the five historical estimates and train once before the test period.
 
-**Options → Heston** offers manual inputs, historical estimates or an ML forecast. The historical price assumes a zero variance risk premium. The regressors forecast accumulated variance for evaluation only.
+**Option pricing → Heston** offers manual inputs, historical estimates or an ML forecast. The historical price assumes a zero variance risk premium. The regressors forecast accumulated variance for evaluation only.
 
-Choose **Heston target → Parameter estimates** to forecast the five estimates at the selected horizon, using only the five current estimates. Each score compares a prediction with the later historical fit. The later variance is a forecast of the future state. Under **Options → Heston → ML forecast**, the calculator keeps the pricing date’s variance and uses the four structural forecasts for the entire option lifetime. It also shows the historical price for the same contract.
+Choose **Heston target → Parameter estimates** to forecast the five estimates at the selected horizon, using only the five current estimates. Each score compares a prediction with the later historical fit. The later variance is a forecast of the future state. Under **Option pricing → Heston → ML forecast**, the calculator keeps the pricing date’s variance and uses the four structural forecasts for the entire option lifetime. It also shows the historical price for the same contract.

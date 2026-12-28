@@ -31,3 +31,29 @@ def entry_costs(quantities, premiums, fee=0, spread=0):
     fees = fee * np.abs(quantities).sum()
     spread_cost = (mid * spread / 2) @ np.abs(quantities)
     return EntryCosts(purchases, proceeds, fees, spread_cost)
+
+
+@dataclass(frozen=True)
+class MarketQuotes:
+    """One midpoint per strike. The full spread is a fraction of the midpoint."""
+    premiums: np.ndarray
+    fee: float = 0.0
+    spread: float = 0.0
+
+    def __post_init__(self):
+        object.__setattr__(self, "premiums", np.asarray(self.premiums, dtype=float))
+
+    @property
+    def bid(self):
+        return self.premiums * (1 - self.spread / 2)
+
+    @property
+    def ask(self):
+        return self.premiums * (1 + self.spread / 2)
+
+    @property
+    def charge(self):
+        return execution_charge(self.premiums, self.fee, self.spread)
+
+    def costs(self, quantities):
+        return entry_costs(quantities, self.premiums, self.fee, self.spread)

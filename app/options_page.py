@@ -33,7 +33,7 @@ def run_ml_forecast(settings, validation, models, forecast_config):
 
 
 def render_options_page():
-    st.subheader("Options")
+    st.subheader("Option pricing")
     calculation = st.sidebar.radio("Calculation", ("Model value", "Implied volatility"))
     option_type = st.sidebar.selectbox("Option type", ("call", "put"))
 

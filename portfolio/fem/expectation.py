@@ -1,7 +1,9 @@
 """Expected payoffs and profit at expiration under a continuous price distribution."""
 
+from dataclasses import dataclass
+
 import numpy as np
-from scipy.sparse import diags
+from scipy.sparse import csr_matrix, diags
 
 from ..forecasts import NumericalForecast
 from .execution import entry_costs
@@ -43,3 +45,21 @@ def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
     """Expected payoff less net entry cost. Use spread=0.02 for a 2% full spread."""
     costs = entry_costs(basis.B @ weights, premiums, fee, spread)
     return weights @ g - costs.net
+
+
+@dataclass(frozen=True)
+class ForecastMoments:
+    """Expected hat payoffs and their probability-weighted mass matrix."""
+    g: np.ndarray
+    mass_matrix: csr_matrix
+
+    @classmethod
+    def from_forecast(cls, basis, forecast):
+        return cls(*payoff_moments(basis, forecast))
+
+    def standard_deviation(self, weights):
+        return np.sqrt(payoff_variance(weights, self.g, self.mass_matrix))
+
+    @property
+    def covariance(self):
+        return self.mass_matrix.toarray() - np.outer(self.g, self.g)

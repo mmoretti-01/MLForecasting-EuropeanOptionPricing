@@ -12,17 +12,17 @@ Start the local browser app from the Quant folder:
 python -m streamlit run app/app.py
 ```
 
-Streamlit prints a local address and normally opens it in your browser. Choose
+Streamlit prints a local address and normally opens it in your browser. The app starts on **Strategy**. Choose
 **Archive** to select stocks or crypto, tickers, bar interval, and how much
 history to keep. Plot and ML pages read the saved archive, so run **Update
 archive** there when you want to download or extend data. For ML, a progress
-bar reports completed validation and final test runs. Options separates
+bar reports completed validation and final test runs. Option pricing separates
 Black–Scholes implied volatility from Black–Scholes, Kou and Heston model values.
-Choose **Machine learning → Crypto → Heston** to compare historical
-variance forecasts and inspect daily estimates. Choose **Options → Heston**
+Choose **Forecasting → Crypto → Heston** to compare historical
+variance forecasts and inspect daily estimates. Choose **Option pricing → Heston**
 to price from a historical estimate, ML forecast or manual inputs.
 
-Choose **Strategies** for manual expiration analysis without an archive.
+Choose **Strategy** for manual expiration analysis without an archive.
 Start with a covered call, protective put, long straddle or an empty custom
 portfolio. Edit the table to change positions, add a row at the bottom or
 select rows to delete. Changing strategy replaces the table. Use **Reset
@@ -32,7 +32,7 @@ The expiration chart updates with the table. Hover to inspect values or
 toggle individual legs, payoff, strikes and break-even prices. Clear
 **Automatic range** in the sidebar to choose your own price limits.
 
-Choose **Strategies → FEM playground** to explore simulated Black–Scholes
+Choose **Strategy → FEM playground** to explore simulated Black–Scholes
 call premiums and a separate lognormal forecast. The market, forecast and
 strike grid are shared across two modes. Set the entry fee per call and the
 full bid–ask spread as a percentage of midpoint. Both default to zero.
@@ -71,11 +71,15 @@ The plots and outcome probabilities also use `distribution.pdf`, `cdf` and `ppf`
 ```python
 from scipy.stats import uniform
 from portfolio.forecasts import NumericalForecast
-from portfolio.fem import PayoffBasis, payoff_moments
+from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLimits, optimise
 
 basis = PayoffBasis(80, 100, 4)
 forecast = NumericalForecast(uniform(loc=75, scale=30))
-g, mass_matrix = payoff_moments(basis, forecast)
+moments = ForecastMoments.from_forecast(basis, forecast)
+market = MarketQuotes([12, 8, 4.5, 2, 0.25], fee=0.01, spread=0.01)
+limits = TradingLimits(max_quantity=0.8, max_loss=1, max_purchase=5)
+result = optimise(basis, market, moments, limits)
+print(result.expected_profit, result.standard_deviation)
 ```
 
 **Forecast risk at expiry** shows the probabilities of profit, loss and

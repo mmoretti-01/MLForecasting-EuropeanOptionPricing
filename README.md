@@ -35,7 +35,7 @@ The Makefile uses `python` by default. Override it if your environment uses anot
 
 ## Browser app
 
-The app is in `app/app.py`. Choose a plot, an ML prediction, the **Options** calculator, or **Archive**. On the Archive page, choose Stocks or Crypto, ticker(s), bar interval, and how many days to keep, then select **Save settings and update archive**. These settings are saved locally in `data/local/archive_settings.json` and used by `make fetch-stocks` and `make fetch-crypto` too. Plot and ML analyses use the saved archive without fetching data. Options offers model-value pricing with Black–Scholes, Kou or Heston, or Black–Scholes implied volatility from a market quote. Black–Scholes and Kou share the ML walk-forward pipeline. For [Heston](options/README.md#heston-estimates), compare rolling and expanding fits under Machine learning → Crypto → Heston. Option quotes are entered manually; the app does not fetch them.
+The app is in `app/app.py`. The sidebar opens on **Strategy**, followed by **Option pricing**, **Forecasting**, **Correlations**, **Plot** and **Archive**. On the Archive page, choose Stocks or Crypto, ticker(s), bar interval, and how many days to keep, then select **Save settings and update archive**. These settings are saved locally in `data/local/archive_settings.json` and used by `make fetch-stocks` and `make fetch-crypto` too. Plot and ML analyses use the saved archive without fetching data. Option pricing offers model-value pricing with Black–Scholes, Kou or Heston, or Black–Scholes implied volatility from a market quote. Black–Scholes and Kou share the ML walk-forward pipeline. For [Heston](options/README.md#heston-estimates), compare rolling and expanding fits under Forecasting → Crypto → Heston. Option quotes are entered manually; the app does not fetch them.
 
 For plots, the page displays the generated image. For ML, it places the final holdout benchmark and model scores first, followed by the test window, row counts, and fold-level validation results. Raw Python output is available in an expandable section.
 
@@ -112,7 +112,7 @@ The horizon and shared feature window count bars. Validation periods, HAR window
 
 ### Candle features
 
-Choose inputs in **Machine learning → Models and input features** or the Black–Scholes ML forecast. In the entrypoints, use `ML_FEATURE_WINDOW` for the shared lookback and `ML_HORIZON` for the future target. The lookback also controls trailing semivolatility and existing cross-asset correlations. Persistence uses the forecast horizon and HAR-RV keeps its calendar-day windows.
+Choose inputs in **Forecasting → Models and input features** or the Black–Scholes ML forecast. In the entrypoints, use `ML_FEATURE_WINDOW` for the shared lookback and `ML_HORIZON` for the future target. The lookback also controls trailing semivolatility and existing cross-asset correlations. Persistence uses the forecast horizon and HAR-RV keeps its calendar-day windows.
 
 | Input | Meaning |
 |---|---|

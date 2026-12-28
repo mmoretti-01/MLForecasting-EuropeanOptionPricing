@@ -6,10 +6,7 @@ import streamlit as st
 
 from options.black_scholes import call_price
 from portfolio.forecasts import LognormalForecast
-from portfolio.fem import PayoffBasis
-from portfolio.fem.expectation import payoff_moments, payoff_variance
-from portfolio.fem.execution import entry_costs
-from portfolio.fem.optimisation import optimal_weights, trading_solution
+from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
 from .fem_plot import plot_experiment
@@ -41,73 +38,74 @@ def manual_weights(basis):
     return st.session_state.fem_manual
 
 
-def optimised_weights(basis, edge, unit_costs, premiums, fee, spread, mass_matrix):
+def trading_controls():
+    previous = st.session_state.fem_limits
+    left, right = st.columns(2)
+    quantity = left.number_input("Max calls per strike", min_value=0.0, value=previous.max_quantity, step=0.1, key="fem_quantity_input")
+    loss = right.number_input("Max loss at expiry", min_value=0.0, value=previous.max_loss, step=100.0, key="fem_loss_input")
+    limit = st.checkbox("Limit gross purchase cost", value=previous.max_purchase is not None, key="fem_limit_purchases_input")
+    budget = None
+    if limit:
+        budget = st.number_input("Max gross purchase cost", min_value=0.0, value=st.session_state.get("fem_budget", 1000.0), step=100.0,
+                                 key="fem_budget_input", help="Includes ask prices and fees on purchases. Sales do not increase this budget.")
+        st.session_state.fem_budget = budget
+    limit_risk = st.checkbox("Limit P&L standard deviation", value=previous.max_std is not None, key="fem_risk_input")
+    max_std = None
+    if limit_risk:
+        max_std = st.number_input("Max P&L standard deviation at expiry", min_value=0.0, value=st.session_state.get("fem_std", 500.0),
+                                  step=50.0, key="fem_std_input", help="In the same currency as profit. Zero selects no trade.")
+        st.session_state.fem_std = max_std
+
+    limits = TradingLimits(quantity, loss, budget, max_std)
+    st.session_state.fem_limits = limits
+    return limits
+
+
+def optimised_portfolio(basis, market, moments, edge):
     st.session_state.fem_initial = None
     methods = ("Trading limits", "L² norm")
     method = st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
     st.session_state.fem_method = methods.index(method)
     if method == "Trading limits":
-        left, right = st.columns(2)
-        quantity = left.number_input("Max calls per strike", min_value=0.0, value=st.session_state.get("fem_quantity", 2.0), step=0.1, key="fem_quantity_input")
-        loss = right.number_input("Max loss at expiry", min_value=0.0, value=st.session_state.get("fem_loss", 1000.0), step=100.0, key="fem_loss_input")
-        limit = st.checkbox("Limit gross purchase cost", value=st.session_state.get("fem_limit_purchases", False), key="fem_limit_purchases_input")
-        st.session_state.fem_limit_purchases = limit
-        budget = None
-        if limit:
-            budget = st.number_input("Max gross purchase cost", min_value=0.0, value=st.session_state.get("fem_budget", 1000.0), step=100.0,
-                                     key="fem_budget_input", help="Includes ask prices and fees on purchases. Sales do not increase this budget.")
-            st.session_state.fem_budget = budget
-        st.session_state.fem_quantity = quantity
-        st.session_state.fem_loss = loss
-        limit_risk = st.checkbox("Limit P&L standard deviation", value=st.session_state.get("fem_limit_risk", False), key="fem_risk_input")
-        st.session_state.fem_limit_risk = limit_risk
-        max_std = None
-        if limit_risk:
-            max_std = st.number_input("Max P&L standard deviation at expiry", min_value=0.0, value=st.session_state.get("fem_std", 500.0),
-                                      step=50.0, key="fem_std_input", help="In the same currency as profit. Zero selects no trade.")
-            st.session_state.fem_std = max_std
-
-        def solve(cap, fee_per_call, full_spread):
-            return trading_solution(basis, edge, unit_costs, quantity, loss, premiums, budget, fee_per_call, full_spread, cap, mass_matrix)
-
-        weights, multiplier = solve(max_std, fee, spread)
-        if limit_risk and multiplier is not None:
-            st.caption(f"Variance multiplier λ = {multiplier:.6g}. One extra dollar of standard deviation is worth about ${2 * max_std * multiplier:.3f} in expected profit near this limit.")
-        if fee or spread:
-            baseline, _ = solve(max_std, 0, 0)
-            st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline @ edge:,.2f}.")
-        if np.allclose(weights, 0):
+        limits = trading_controls()
+        result = optimise(basis, market, moments, limits)
+        multiplier = result.multiplier
+        if limits.max_std is not None and multiplier is not None:
+            st.caption(f"Variance multiplier λ = {multiplier:.6g}. One extra dollar of standard deviation is worth about ${2 * limits.max_std * multiplier:.3f} in expected profit near this limit.")
+        if market.fee or market.spread:
+            baseline = optimise(basis, MarketQuotes(market.premiums), moments, limits)
+            st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline.expected_profit:,.2f}.")
+        if np.allclose(result.weights, 0):
             st.info("No trade is optimal under these assumptions and limits.")
-        st.caption(f"Largest position: {np.max(np.abs(basis.B @ weights)):.4g} calls. Limits apply to long and short positions. Fractional calls are allowed.")
+        st.caption(f"Largest position: {np.max(np.abs(result.quantities)):.4g} calls. Limits apply to long and short positions. Fractional calls are allowed.")
     else:
         radius = st.number_input("L² norm limit R", min_value=0.0, value=st.session_state.get("fem_radius", 100000.0), step=10000.0, key="fem_limit")
         st.session_state.fem_radius = radius
-        weights = optimal_weights(basis, edge, radius)
+        result = evaluate(basis, market, moments, optimal_weights(basis, edge, radius))
         st.caption("L² optimises the shape at midpoint prices. Reported P&L includes execution costs. Trading limits do not apply.")
 
-    rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": np.r_[0, weights, 0],
-                         "Call quantity": basis.B @ weights, "Midpoint edge": np.r_[np.nan, edge, np.nan]})
+    rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": np.r_[0, result.weights, 0],
+                         "Call quantity": result.quantities, "Midpoint edge": np.r_[np.nan, edge, np.nan]})
     columns = {"Payoff height": st.column_config.NumberColumn(format="%.2f", help="Gross payoff at this strike, before premiums."),
                "Call quantity": st.column_config.NumberColumn(format="%.5f", help="Positive buys calls, negative sells calls."),
                "Midpoint edge": st.column_config.NumberColumn(help="Expected profit per unit hat before fees and spread. There are no hats at the outer strikes.")}
     st.dataframe(rows, column_config=columns, hide_index=True, width="stretch", height=280)
-    return weights
+    return result
 
 
-def show_metrics(basis, weights, payoff, costs):
-    heights = np.r_[0, weights, 0]
-    cost = costs.net
+def show_metrics(basis, result):
+    costs = result.costs
     left, right = st.columns(2)
-    left.metric("Expected profit", f"{payoff - cost:,.2f}", help="Forecast average of your P&L across all expiration prices.")
-    right.metric("Net entry cost", f"{cost:,.2f}", help="A negative cost means you receive a credit.")
+    left.metric("Expected profit", f"{result.expected_profit:,.2f}", help="Forecast average of your P&L across all expiration prices.")
+    right.metric("Net entry cost", f"{costs.net:,.2f}", help="A negative cost means you receive a credit.")
     left.metric("Gross purchase cost", f"{costs.purchases:,.2f}", help="Ask prices plus buying fees.")
     right.metric("Sale proceeds", f"{costs.proceeds:,.2f}", help="Bid prices less selling fees.")
     left.metric("Entry fees", f"{costs.fees:,.2f}")
     right.metric("Spread cost", f"{costs.spread_cost:,.2f}")
-    left.metric("Maximum profit", f"{heights.max() - cost:,.2f}", help="Best P&L at expiry. A negative value means every outcome loses money.")
-    right.metric("Maximum loss", f"{max(0, cost - heights.min()):,.2f}")
-    left.metric("Expected payoff", f"{payoff:,.2f}")
-    right.metric("L² norm", f"{basis.norm(weights):,.2f}")
+    left.metric("Maximum profit", f"{result.max_profit:,.2f}", help="Best P&L at expiry. A negative value means every outcome loses money.")
+    right.metric("Maximum loss", f"{result.max_loss:,.2f}")
+    left.metric("Expected payoff", f"{result.expected_payoff:,.2f}")
+    right.metric("L² norm", f"{basis.norm(result.weights):,.2f}")
 
 
 def render_fem_page():
@@ -141,42 +139,43 @@ def render_fem_page():
     st.sidebar.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes. Changing the grid resets manual weights.")
 
     premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
-    half_spread = premiums * spread / 2
+    market = MarketQuotes(premiums, fee, spread)
     forecast = LognormalForecast(mean, forecast_vol, years)
-    g, mass_matrix = payoff_moments(basis, forecast)
+    moments = ForecastMoments.from_forecast(basis, forecast)
     unit_costs = basis.B.T @ premiums
     # Identical densities have zero edge. Do not optimise quadrature noise.
     if mean == spot and forecast_vol == market_vol:
-        g = unit_costs
-    edge = g - unit_costs
+        moments = ForecastMoments(unit_costs, moments.mass_matrix)
+    edge = moments.g - unit_costs
 
     if st.session_state.get("fem_basis") != basis or "fem_manual" not in st.session_state:
         reset_weights(basis)
+
+    if "fem_limits" not in st.session_state:
+        st.session_state.fem_limits = TradingLimits(2.0, 1000.0)
 
     inputs, results = st.columns([3, 2], gap="large")
     with inputs:
         if mode == "Manual":
             st.caption("Edit the payoff heights. The two outer strikes stay at zero.")
-            weights = manual_weights(basis)
+            result = evaluate(basis, market, moments, manual_weights(basis))
         else:
             try:
-                weights = optimised_weights(basis, edge, unit_costs, premiums, fee, spread, mass_matrix)
+                result = optimised_portfolio(basis, market, moments, edge)
             except ValueError as error:
                 st.error(f"Could not optimise the portfolio. {error}")
                 return
 
-    costs = entry_costs(basis.B @ weights, premiums, fee, spread)
     with results:
         st.markdown(f"**{mode} portfolio**")
-        show_metrics(basis, weights, weights @ g, costs)
+        show_metrics(basis, result)
 
     distribution = forecast.distribution
-    profile = basis.profit_profile(weights, costs.net)
+    profile = basis.profit_profile(result.weights, result.costs.net)
     profit, loss, even = profile.outcome_probabilities(distribution)
-    variance = payoff_variance(weights, g, mass_matrix)
     st.markdown("**Forecast risk at expiry**")
     left, middle, right, risk = st.columns(4)
-    risk.metric("P&L standard deviation", f"{np.sqrt(variance):,.2f}", help="Standard deviation under your price forecast. Fixed entry costs shift the mean only.")
+    risk.metric("P&L standard deviation", f"{result.standard_deviation:,.2f}", help="Standard deviation under your price forecast. Fixed entry costs shift the mean only.")
     left.metric("Profit", f"{profit:.2%}")
     middle.metric("Loss", f"{loss:.2%}")
     right.metric("Break-even", f"{even:.2%}", help="Only flat zero-profit intervals have positive probability under a continuous forecast.")
@@ -190,17 +189,17 @@ def render_fem_page():
 
     with st.expander("Replicating calls and unit hats"):
         st.caption("Positive quantities buy calls. Negative quantities sell them. Quotes exclude fees. Hat costs and edges use midpoints before trading costs.")
-        calls = pd.DataFrame({"Strike": basis.strikes, "Bid": premiums - half_spread, "Midpoint": premiums, "Ask": premiums + half_spread,
-                              "Call quantity": basis.B @ weights,
+        calls = pd.DataFrame({"Strike": basis.strikes, "Bid": market.bid, "Midpoint": premiums, "Ask": market.ask,
+                              "Call quantity": result.quantities,
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    market = LognormalForecast(spot, market_vol, years).distribution
+    pricing_distribution = LognormalForecast(spot, market_vol, years).distribution
     analysis, comparison, frontier = st.tabs(["Portfolio P&L", "Densities & payoff shape", "Efficient frontier"], key="fem_tabs", on_change="rerun")
     with analysis:
-        plot_experiment(basis, weights, distribution, costs.net, edge)
+        plot_experiment(basis, result.weights, distribution, result.costs.net, edge)
     with comparison:
-        plot_comparison(basis, weights, mode, distribution, market, edge)
+        plot_comparison(basis, result.weights, mode, distribution, pricing_distribution, edge)
     if frontier.open:
         with frontier:
-            plot_frontier(basis, weights, mode, g, mass_matrix, premiums, fee, spread)
+            plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)

@@ -23,7 +23,7 @@ def render_strategies_page():
     if mode == "FEM playground":
         st.subheader("FEM playground")
         return render_fem_page()
-    st.subheader("Strategies")
+    st.subheader("Strategy")
     ticker = st.sidebar.text_input("Underlying", "BTCUSDT").strip()
     spot = st.sidebar.number_input("Current spot", min_value=0.01, value=90000.0)
     expiry_date = st.sidebar.date_input("Expiration date", date.today() + timedelta(days=30))

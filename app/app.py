@@ -1,4 +1,4 @@
-"""Streamlit entry point for plots, machine learning, and options."""
+"""Streamlit navigation for the Quant app."""
 
 from pathlib import Path
 import sys
@@ -25,40 +25,41 @@ from data.providers.yahoo import DATA_FILE as STOCK_DATA_FILE
 
 st.set_page_config(page_title="No Idea", page_icon="📈", layout="wide")
 st.title("No Idea")
-st.caption("Explore market data, compare features, train models or price options.")
+st.caption("Build strategies, price options, forecast outcomes and explore market data.")
 
-mode = st.sidebar.radio("Analysis", ("Plot", "Correlations", "Machine learning", "Options", "Strategies", "Archive"))
-if mode == "Strategies":
+pages = ("Strategy", "Option pricing", "Forecasting", "Correlations", "Plot", "Archive")
+mode = st.sidebar.radio("Analysis", pages)
+if mode == "Strategy":
     render_strategies_page()
+    st.stop()
+
+if mode == "Option pricing":
+    render_options_page()
     st.stop()
 
 if mode == "Archive":
     render_archive_page()
     st.stop()
 
-market = st.sidebar.selectbox("Market", ("Stocks", "Crypto")) if mode != "Options" else "Crypto"
-archive_info = None
-if mode != "Options":
-    data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
-    if not data_file.exists():
-        st.error(f"No saved {market.lower()} data. Open the Archive page and update it first.")
-        st.stop()
-    archive_info = read_archive_info(data_file, infer_interval=mode in ("Plot", "Correlations"))
-    if archive_info["inferred"]:
-        st.caption(f"Plot interval inferred from the most common timestamp spacing ({archive_info['interval']}).")
-    if not archive_info["interval"]:
-        st.error("This archive needs an interval label. Open the Archive page and rebuild it.")
-        st.stop()
-    tickers = archive_info["tickers"]
-    if not tickers:
-        st.error("The archive contains no tickers. Open the Archive page and update it.")
-        st.stop()
+market = st.sidebar.selectbox("Market", ("Stocks", "Crypto"))
+data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
+if not data_file.exists():
+    st.error(f"No saved {market.lower()} data. Open the Archive page and update it first.")
+    st.stop()
+archive_info = read_archive_info(data_file, infer_interval=mode in ("Plot", "Correlations"))
+if archive_info["inferred"]:
+    st.caption(f"Plot interval inferred from the most common timestamp spacing ({archive_info['interval']}).")
+if not archive_info["interval"]:
+    st.error("This archive needs an interval label. Open the Archive page and rebuild it.")
+    st.stop()
+tickers = archive_info["tickers"]
+if not tickers:
+    st.error("The archive contains no tickers. Open the Archive page and update it.")
+    st.stop()
 
-if mode == "Plot":
-    render_plot_page(market, tickers, archive_info)
+if mode == "Forecasting":
+    render_ml_page(market, tickers, archive_info)
 elif mode == "Correlations":
     render_correlation_page(data_file, archive_info)
-elif mode == "Machine learning":
-    render_ml_page(market, tickers, archive_info)
-else:
-    render_options_page()
+elif mode == "Plot":
+    render_plot_page(market, tickers, archive_info)
