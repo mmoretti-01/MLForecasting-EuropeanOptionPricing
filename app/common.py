@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from data.market_data import MarketData
+from ml.results import WalkForwardResult
 from analysis.candle_features import OHLCV_FEATURES, TRADE_FEATURES
 
 
@@ -149,10 +150,10 @@ def show_kou_boundaries(counts, windows):
         st.warning(f"Kou estimates reached fitting limits. Low errors may reflect these limits. {details}")
 
 
-def render_ml_results(results):
-    task = results["task"]
-    final_test = results["final_test"]
-    final_scores = final_test["scores"]
+def render_ml_results(results: WalkForwardResult):
+    task = results.settings.task
+    final_test = results.final_test
+    final_scores = final_test.scores
     if task == "kou_parameters":
         rows = []
         for name, value in final_scores.items():
@@ -164,7 +165,7 @@ def render_ml_results(results):
                 rows.append(row)
             row[model_name] = format_metric(task, value)
         st.subheader("Final holdout: Kou parameter MAE")
-        show_kou_boundaries(results["kou_boundary_counts"], results["kou_window_count"])
+        show_kou_boundaries(results.kou_boundary_counts, results.kou_window_count)
         st.caption("Lower is better. Persistence uses the current estimate at each forecast date. Scores measure rolling parameter errors, not option price errors.")
         st.dataframe(rows, hide_index=True, width="stretch")
     elif task == "volatility":
@@ -195,64 +196,64 @@ def render_ml_results(results):
 
     task_label = "Kou parameter estimates" if task == "kou_parameters" else task.title()
     st.caption(
-        f"{results['target_ticker']} · {task_label} · {results['horizon']} {results['interval']} bars · "
-        f"Features: {', '.join(results['features'])}"
+        f"{results.settings.ticker} · {task_label} · {results.settings.horizon} {results.interval} bars · "
+        f"Features: {', '.join(results.features)}"
     )
-    test_start = final_test["test_start"]
-    test_end = final_test["test_end"]
+    test_start = final_test.test_start
+    test_end = final_test.test_end
     st.caption(
         f"Final test window: {test_start:%Y-%m-%d %H:%M} to {test_end:%Y-%m-%d %H:%M} UTC "
-        f"({final_test['requested_days']} requested days)"
+        f"({final_test.requested_days} requested days)"
     )
     detail_columns = st.columns(2)
-    detail_columns[0].metric("Training rows", f"{final_test['training_rows']:,}")
-    detail_columns[1].metric("Test rows", f"{final_test['test_rows']:,}")
+    detail_columns[0].metric("Training rows", f"{final_test.training_rows:,}")
+    detail_columns[1].metric("Test rows", f"{final_test.test_rows:,}")
 
     if task == "volatility":
-        last_forecast = final_test["last_forecast"]
+        last_forecast = final_test.last_forecast
         st.subheader("Last final-holdout volatility forecast")
-        forecast_columns = st.columns(len(last_forecast["predictions"]) + 1)
-        for column, (model_name, prediction) in zip(forecast_columns, last_forecast["predictions"].items()):
+        forecast_columns = st.columns(len(last_forecast.predictions) + 1)
+        for column, (model_name, prediction) in zip(forecast_columns, last_forecast.predictions.items()):
             with column:
                 st.metric(f"{model_name.replace('_', ' ').title()} · forecast", format_metric(task, prediction))
         with forecast_columns[-1]:
-            st.metric("Realized volatility", format_metric(task, last_forecast["actual_volatility"]))
+            st.metric("Realized volatility", format_metric(task, last_forecast.actual))
         st.caption(
-            f"Forecast origin: {last_forecast['timestamp']:%Y-%m-%d %H:%M} UTC · "
-            f"Outcome ends: {last_forecast['target_end']:%Y-%m-%d %H:%M} UTC · "
-            f"Spot price at origin: {last_forecast['spot_price']:.4f}"
+            f"Forecast origin: {last_forecast.timestamp:%Y-%m-%d %H:%M} UTC · "
+            f"Outcome ends: {last_forecast.target_end:%Y-%m-%d %H:%M} UTC · "
+            f"Spot price at origin: {last_forecast.spot_price:.4f}"
         )
     if task == "kou_parameters":
-        forecast = final_test["last_forecast"]
+        forecast = final_test.last_forecast
         forecast_rows = []
-        for target, actual in forecast["actual_parameters"].items():
+        for target, actual in forecast.actual.items():
             row = {"Parameter": target.removeprefix("future_"), "Rolling estimate at expiry": format_metric(task, actual)}
-            row.update({name.replace("_", " ").title(): format_metric(task, values[target]) for name, values in forecast["predicted_parameters"].items()})
+            row.update({name.replace("_", " ").title(): format_metric(task, values[target]) for name, values in forecast.predictions.items()})
             forecast_rows.append(row)
         st.subheader("Last holdout forecasted Kou parameters")
         st.dataframe(forecast_rows, hide_index=True, width="stretch")
-        st.caption(f"Forecast origin: {forecast['timestamp']:%Y-%m-%d %H:%M} UTC · forecast period ends: {forecast['target_end']:%Y-%m-%d %H:%M} UTC")
+        st.caption(f"Forecast origin: {forecast.timestamp:%Y-%m-%d %H:%M} UTC · forecast period ends: {forecast.target_end:%Y-%m-%d %H:%M} UTC")
 
     with st.expander("Validation folds and final holdout"):
         st.caption("Accuracy is higher-is-better; MAE is lower-is-better. Each date range shows the first and last test observations.")
         fold_rows = []
-        for fold in results["validation_folds"]:
+        for fold in results.validation_folds:
             row = {
-                "Fold": f"Validation {fold['fold']}",
-                "Test window": f"{fold['test_start']:%b %d}–{fold['test_end']:%b %d, %Y}",
-                "Train rows": f"{fold['training_rows']:,}",
-                "Test rows": f"{fold['test_rows']:,}",
+                "Fold": f"Validation {fold.fold}",
+                "Test window": f"{fold.test_start:%b %d}–{fold.test_end:%b %d, %Y}",
+                "Train rows": f"{fold.training_rows:,}",
+                "Test rows": f"{fold.test_rows:,}",
             }
-            row.update({compact_metric_name(name): format_score(task, name, value) for name, value in fold["scores"].items()})
+            row.update({compact_metric_name(name): format_score(task, name, value) for name, value in fold.scores.items()})
             fold_rows.append(row)
         average_row = {"Fold": "Average", "Test window": "—", "Train rows": "—", "Test rows": "—"}
-        average_row.update({compact_metric_name(name): format_score(task, name, value) for name, value in results["validation_average"].items()})
+        average_row.update({compact_metric_name(name): format_score(task, name, value) for name, value in results.validation_average.items()})
         fold_rows.append(average_row)
         final_row = {
             "Fold": "Final holdout",
             "Test window": f"{test_start:%b %d}–{test_end:%b %d, %Y}",
-            "Train rows": f"{final_test['training_rows']:,}",
-            "Test rows": f"{final_test['test_rows']:,}",
+            "Train rows": f"{final_test.training_rows:,}",
+            "Test rows": f"{final_test.test_rows:,}",
         }
         final_row.update({compact_metric_name(name): format_score(task, name, value) for name, value in final_scores.items()})
         fold_rows.append(final_row)
@@ -267,7 +268,7 @@ def render_volatility_comparison(results):
         rows = {}
         column_scores = {}
         for horizon, result in results.items():
-            scores = result[score_key] if score_key == "validation_average" else result[score_key]["scores"]
+            scores = result.validation_average if score_key == "validation_average" else result.final_test.scores
             for name, value in scores.items():
                 model_name, metric_name = name.split(" · ")
                 row = rows.setdefault(model_name, {"Model": model_name})
@@ -293,5 +294,5 @@ def render_volatility_comparison(results):
         st.markdown(f"**{section}**")
         table = pd.DataFrame(list(rows.values()))
         st.dataframe(table.style.apply(highlight_best_and_worst, axis=1), hide_index=True, width="stretch")
-    holdout_windows = ", ".join(f"{horizon}: {result['final_test']['test_start']:%Y-%m-%d}–{result['final_test']['test_end']:%Y-%m-%d} UTC" for horizon, result in results.items())
+    holdout_windows = ", ".join(f"{horizon}: {result.final_test.test_start:%Y-%m-%d}–{result.final_test.test_end:%Y-%m-%d} UTC" for horizon, result in results.items())
     st.caption(f"Final holdout windows by horizon · {holdout_windows}")

@@ -2,7 +2,8 @@
 
 import pandas as pd
 
-from data.time_utils import interval_to_minutes
+from data.time_utils import bars_to_days, interval_to_minutes
+from ml.results import FinalTestResult, ValidationResult
 
 
 def evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=None):
@@ -14,7 +15,6 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
     final_start = final_end - final_duration
     validation_start = final_start - validation_folds * test_duration
     validation_results = []
-    validation_details = []
 
     for fold in range(validation_folds):
         test_start = validation_start + fold * test_duration
@@ -24,16 +24,15 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
         scores = train_task(train, test, features, target)
         if progress_callback:
             progress_callback((fold + 1) / (validation_folds + 1), f"Completed validation fold {fold + 1} of {validation_folds}")
-        validation_results.append(scores)
-        validation_details.append({"fold": fold + 1, "test_start": test["timestamp"].min(), "test_end": test["timestamp"].max(), "training_rows": len(train), "test_rows": len(test), "scores": scores})
+        validation_results.append(ValidationResult(fold + 1, test["timestamp"].min(), test["timestamp"].max(), len(train), len(test), scores))
         print(f"Validation fold {fold + 1}: training rows={len(train)}, test rows={len(test)}")
         for name, score in scores.items():
             print(f"{name}: {score:.4f}")
 
     print("Average validation scores:")
     average_scores = {}
-    for name in validation_results[0]:
-        average_scores[name] = sum(scores[name] for scores in validation_results) / len(validation_results)
+    for name in validation_results[0].scores:
+        average_scores[name] = sum(result.scores[name] for result in validation_results) / len(validation_results)
         print(f"{name}: {average_scores[name]:.4f}")
 
     train = dataset[dataset["timestamp"] + horizon_duration <= final_start]
@@ -49,19 +48,17 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
     print(f"Final test: training rows={len(train)}, test rows={len(test)}")
     for name, score in final_scores.items():
         print(f"{name}: {score:.4f}")
-    return {
-        "validation_folds": validation_details,
-        "validation_average": average_scores,
-        "final_test": {
-            "test_start": test["timestamp"].min(),
-            "test_end": test["timestamp"].max(),
-            "requested_days": validation.final_test_days,
-            "training_rows": len(train),
-            "test_rows": len(test),
-            "scores": final_scores,
-            "predictions": final_predictions,
-            "actual_values": test[target].to_numpy().tolist(),
-            "spot_prices": test["spot_price"].tolist() if "spot_price" in test else [],
-            "timestamps": test["timestamp"].tolist(),
-        },
-    }
+    final_test = FinalTestResult(
+        test_start=test["timestamp"].min(),
+        test_end=test["timestamp"].max(),
+        requested_days=validation.final_test_days,
+        training_rows=len(train),
+        test_rows=len(test),
+        scores=final_scores,
+        predictions=final_predictions,
+        actual_values=test[target].to_numpy().tolist(),
+        spot_prices=test["spot_price"].tolist() if "spot_price" in test else [],
+        timestamps=test["timestamp"].tolist(),
+        horizon_days=bars_to_days(horizon, interval_to_minutes(interval)),
+    )
+    return validation_results, average_scores, final_test

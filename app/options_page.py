@@ -22,11 +22,11 @@ def run_ml_forecast(settings, validation, models, forecast_config):
     task = settings.task
     with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
         results = train_models(MarketData(DATA_FILE), settings, validation, models)
-    forecast = {"target_ticker": settings.ticker, "horizon_days": results["final_test"]["horizon_days"], "config": forecast_config, **results["final_test"]["last_forecast"]}
+    forecast = {"config": forecast_config, "holdout": results.final_test.last_forecast, "horizon_days": results.final_test.horizon_days}
     if task == "kou_parameters":
-        forecast["latest"] = results["latest_forecast"]
-        forecast["boundary_counts"] = results["kou_boundary_counts"]
-        forecast["window_count"] = results["kou_window_count"]
+        forecast["latest"] = results.latest_forecast
+        forecast["boundary_counts"] = results.kou_boundary_counts
+        forecast["window_count"] = results.kou_window_count
     st.session_state.pop("last_holdout_kou" if task == "volatility" else "last_holdout_volatility", None)
     st.session_state["last_holdout_volatility" if task == "volatility" else "last_holdout_kou"] = forecast
     return forecast
@@ -53,7 +53,7 @@ def render_options_page():
     if pricing_model == "Heston":
         return render_heston_options(option_type)
     parameter_source = st.sidebar.radio("Parameter source", ("Manual inputs", "ML forecast"))
-    forecast = None
+    saved = None
     origin = None
 
     if parameter_source == "ML forecast":
@@ -110,25 +110,26 @@ def render_options_page():
         if st.sidebar.button("Run forecast", type="primary", disabled=not model_names or (pricing_model == "Black–Scholes" and not features) or not has_enough_history):
             try:
                 with st.spinner("Fitting and evaluating the ML forecast…"):
-                    forecast = run_ml_forecast(settings, validation, models, forecast_config)
+                    saved = run_ml_forecast(settings, validation, models, forecast_config)
             except Exception as error:
                 st.sidebar.error(f"The ML forecast could not be completed: {error}")
                 return
         forecast_key = "last_holdout_volatility" if pricing_model == "Black–Scholes" else "last_holdout_kou"
-        forecast = forecast or st.session_state.get(forecast_key)
-        if not forecast or forecast.get("config") != forecast_config:
+        saved = saved or st.session_state.get(forecast_key)
+        if not saved or "holdout" not in saved or saved.get("config") != forecast_config:
             st.info("Run the forecast above to create a holdout forecast for this ticker and expiry.")
             return
+        forecast = saved["holdout"]
         if pricing_model == "Kou":
             origin = st.sidebar.radio("Pricing date", ("Historical holdout", "Latest saved price"))
-            show_kou_boundaries(forecast["boundary_counts"], forecast["window_count"])
+            show_kou_boundaries(saved["boundary_counts"], saved["window_count"])
             if origin == "Latest saved price":
-                forecast = {**forecast, **forecast["latest"]}
-        model_name = st.sidebar.selectbox("Use forecast from", tuple(forecast["predictions"] if pricing_model == "Black–Scholes" else forecast["predicted_parameters"]))
-        spot_price = float(forecast["spot_price"])
-        time_to_expiry_days = float(forecast["horizon_days"])
+                forecast = saved["latest"]
+        model_name = st.sidebar.selectbox("Use forecast from", tuple(forecast.predictions))
+        spot_price = float(forecast.spot_price)
+        time_to_expiry_days = float(saved["horizon_days"])
         st.sidebar.metric("Underlying at forecast origin", f"{spot_price:.4f}")
-        st.sidebar.caption(f"Forecast origin: {forecast['timestamp']:%Y-%m-%d %H:%M} UTC · expiry: {forecast['target_end']:%Y-%m-%d %H:%M} UTC")
+        st.sidebar.caption(f"Forecast origin: {forecast.timestamp:%Y-%m-%d %H:%M} UTC · expiry: {forecast.target_end:%Y-%m-%d %H:%M} UTC")
     else:
         spot_price = st.sidebar.number_input("Underlying price", min_value=0.01, value=100.0)
         time_to_expiry_days = st.sidebar.number_input("Days to expiry", min_value=1, value=30)
@@ -143,14 +144,14 @@ def render_options_page():
         if parameter_source == "Manual inputs":
             annual_volatility = st.sidebar.number_input("Annual volatility (%)", min_value=0.1, value=25.0, step=0.1) / 100
         else:
-            period_volatility = max(0.0001, float(forecast["predictions"][model_name]))
+            period_volatility = max(0.0001, float(forecast.predictions[model_name]))
             annual_volatility = period_volatility * math.sqrt(365 / time_to_expiry_days)
             st.sidebar.metric("Predicted period volatility", f"{period_volatility:.4%}")
             st.sidebar.metric("Annualized Black–Scholes volatility", f"{annual_volatility:.2%}")
         price_function = call_price if option_type == "call" else put_price
         model_price = price_function(spot_price, strike_price, time_to_expiry, risk_free_rate, annual_volatility)
     elif parameter_source == "ML forecast":
-        predicted = forecast["predicted_parameters"][model_name]
+        predicted = forecast.predictions[model_name]
         parameters = KouParameters(
             annual_drift=0.0,
             annual_diffusion_volatility=predicted["future_annual_diffusion_volatility"],

@@ -126,21 +126,12 @@ def render_ml_page(market, tickers, archive_info=None):
             if task == "volatility_comparison":
                 st.session_state.pop("last_holdout_volatility", None)
                 st.session_state.pop("last_holdout_kou", None)
-                st.session_state["volatility_comparison_results"] = results
+                st.session_state["volatility_comparison_runs"] = results
                 st.session_state["volatility_comparison_signature"] = comparison_signature
-            elif task == "volatility":
-                st.session_state.pop("last_holdout_kou", None)
-                st.session_state["last_holdout_volatility"] = {
-                    "target_ticker": target_ticker,
-                    **results["final_test"]["last_forecast"],
-                }
-            elif task == "kou_parameters":
-                st.session_state.pop("last_holdout_volatility", None)
-                st.session_state["last_holdout_kou"] = {
-                    "target_ticker": target_ticker,
-                    "horizon_days": results["final_test"]["horizon_days"],
-                    **results["final_test"]["last_forecast"],
-                }
+            elif task in ("volatility", "kou_parameters"):
+                key = "last_holdout_volatility" if task == "volatility" else "last_holdout_kou"
+                st.session_state.pop("last_holdout_kou" if task == "volatility" else "last_holdout_volatility", None)
+                st.session_state[key] = {"target_ticker": target_ticker, "holdout": results.final_test.last_forecast, "horizon_days": results.final_test.horizon_days}
             else:
                 st.session_state.pop("last_holdout_volatility", None)
                 st.session_state.pop("last_holdout_kou", None)
@@ -155,7 +146,7 @@ def render_ml_page(market, tickers, archive_info=None):
 
     if task == "volatility_comparison":
         saved_signature = st.session_state.get("volatility_comparison_signature")
-        saved_results = st.session_state.get("volatility_comparison_results")
+        saved_results = st.session_state.get("volatility_comparison_runs")
         if saved_results and saved_signature == comparison_signature:
             render_volatility_comparison(saved_results)
         elif saved_results:

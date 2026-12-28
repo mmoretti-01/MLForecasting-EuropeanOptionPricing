@@ -3,8 +3,9 @@
 import pandas as pd
 
 from data.market_data import MarketData
-from data.time_utils import bars_to_days, interval_to_minutes
+from data.time_utils import interval_to_minutes
 from ml.prepare_data import prepare_dataset
+from ml.results import ForecastResult, WalkForwardResult
 from ml.settings import ForecastSettings, ModelSettings, ValidationSettings
 from ml.tasks.direction import train_direction
 from ml.tasks.kou import KOU_FEATURES, KOU_TARGETS, predict_kou_parameters, train_kou_parameters
@@ -58,38 +59,25 @@ def train_models(market: MarketData, forecast: ForecastSettings, validation=Vali
         if progress_callback:
             progress_callback(0.1 + 0.9 * fraction, message)
 
-    results = evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=report_evaluation_progress)
-    results["final_test"]["horizon_days"] = bars_to_days(horizon, interval_minutes)
-    if task == "volatility":
-        final_test = results["final_test"]
-        last_index = -1
-        final_test["last_forecast"] = {
-            "timestamp": final_test["timestamps"][last_index],
-            "target_end": final_test["timestamps"][last_index] + pd.Timedelta(minutes=horizon * interval_minutes),
-            "horizon_days": final_test["horizon_days"],
-            "spot_price": final_test["spot_prices"][last_index],
-            "actual_volatility": final_test["actual_values"][last_index],
-            "predictions": {model_name: values[last_index] for model_name, values in final_test["predictions"].items()},
-        }
+    folds, average, final_test = evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=report_evaluation_progress)
+    results = WalkForwardResult(forecast, models, interval, features, folds, average, final_test)
+    if task in ("volatility", "kou_parameters"):
+        duration = pd.Timedelta(minutes=horizon * interval_minutes)
+        timestamp = final_test.timestamps[-1]
+        actual = final_test.actual_values[-1]
+        predictions = {name: values[-1] for name, values in final_test.predictions.items()}
+        if task == "kou_parameters":
+            actual = dict(zip(KOU_TARGETS, actual))
+            predictions = {name: dict(zip(KOU_TARGETS, values)) for name, values in predictions.items()}
+        final_test.last_forecast = ForecastResult(timestamp, timestamp + duration, final_test.spot_prices[-1], predictions, actual)
+
     if task == "kou_parameters":
-        final_test = results["final_test"]
-        final_test["last_forecast"] = {
-            "timestamp": final_test["timestamps"][-1],
-            "target_end": final_test["timestamps"][-1] + pd.Timedelta(minutes=horizon * interval_minutes),
-            "spot_price": final_test["spot_prices"][-1],
-            "actual_parameters": dict(zip(KOU_TARGETS, final_test["actual_values"][-1])),
-            "predicted_parameters": {model_name: dict(zip(KOU_TARGETS, values[-1])) for model_name, values in final_test["predictions"].items()},
-        }
         # After scoring the holdout, refit on every completed horizon for the latest price.
-        predictions = predict_kou_parameters(dataset, latest, features, model_names, tree_max_depth)
-        results["latest_forecast"] = {
-            "timestamp": latest["timestamp"].iloc[0],
-            "target_end": latest["timestamp"].iloc[0] + pd.Timedelta(minutes=horizon * interval_minutes),
-            "spot_price": latest["spot_price"].iloc[0],
-            "predicted_parameters": {name: values.iloc[0].to_dict() for name, values in predictions.items()},
-        }
-        results["latest_forecast"]["predicted_parameters"]["persistence"] = dict(zip(KOU_TARGETS, latest[list(KOU_FEATURES)].iloc[0]))
-        results["kou_boundary_counts"] = dataset.attrs["boundary_counts"]
-        results["kou_window_count"] = dataset.attrs["window_count"]
-    results.update({"target_ticker": target_ticker, "task": task, "horizon": horizon, "interval": interval, "features": features, "model_names": model_names, "tree_max_depth": tree_max_depth, "har_windows_days": har_windows_days, "kou_estimation_window": kou_estimation_window, "kou_estimate_step": kou_estimate_step})
+        fitted = predict_kou_parameters(dataset, latest, features, model_names, tree_max_depth)
+        predictions = {name: values.iloc[0].to_dict() for name, values in fitted.items()}
+        predictions["persistence"] = dict(zip(KOU_TARGETS, latest[list(KOU_FEATURES)].iloc[0]))
+        timestamp = latest["timestamp"].iloc[0]
+        results.latest_forecast = ForecastResult(timestamp, timestamp + duration, latest["spot_price"].iloc[0], predictions)
+        results.kou_boundary_counts = dataset.attrs["boundary_counts"]
+        results.kou_window_count = dataset.attrs["window_count"]
     return results
