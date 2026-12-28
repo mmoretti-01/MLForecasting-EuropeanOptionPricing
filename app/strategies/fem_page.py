@@ -1,12 +1,12 @@
-"""Explore signed payoff weights against a simulated market and a forecast."""
+"""Explore signed payoff weights against market quotes and a forecast."""
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from options.black_scholes import call_price
+from .fem_market import historical_market, simulated_market
 from portfolio.forecasts import LognormalForecast
-from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
+from portfolio.fem import ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
 from .fem_plot import plot_experiment
@@ -65,7 +65,7 @@ def trading_controls():
 def optimised_portfolio(basis, market, moments, edge):
     st.session_state.fem_initial = None
     methods = ("Trading limits", "L² norm")
-    method = st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
+    method = "Trading limits" if market.strikes is not None or market.quantity_step else st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
     st.session_state.fem_method = methods.index(method)
     if method == "Trading limits":
         limits = trading_controls()
@@ -73,12 +73,12 @@ def optimised_portfolio(basis, market, moments, edge):
         multiplier = result.multiplier
         if limits.max_std is not None and multiplier is not None:
             st.caption(f"Variance multiplier λ = {multiplier:.6g}. One extra dollar of standard deviation is worth about ${2 * limits.max_std * multiplier:.3f} in expected profit near this limit.")
-        if market.fee or market.spread:
-            baseline = optimise(basis, MarketQuotes(market.premiums), moments, limits)
+        if market.strikes is None and (market.fee or market.spread):
+            baseline = optimise(basis, MarketQuotes(market.premiums, quantity_step=market.quantity_step), moments, limits)
             st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline.expected_profit:,.2f}.")
         if np.allclose(result.weights, 0):
             st.info("No trade is optimal under these assumptions and limits.")
-        st.caption(f"Largest position: {np.max(np.abs(result.quantities)):.4g} calls. Limits apply to long and short positions. Fractional calls are allowed.")
+        st.caption(f"Largest position: {np.max(np.abs(result.quantities)):.4g} calls. Limits apply to long and short positions.")
     else:
         radius = st.number_input("L² norm limit R", min_value=0.0, value=st.session_state.get("fem_radius", 100000.0), step=10000.0, key="fem_limit")
         st.session_state.fem_radius = radius
@@ -87,6 +87,8 @@ def optimised_portfolio(basis, market, moments, edge):
 
     rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": np.r_[0, result.weights, 0],
                          "Call quantity": result.quantities, "Midpoint edge": np.r_[np.nan, edge, np.nan]})
+    if market.strikes is not None:
+        rows["Max buy"], rows["Max sell"] = np.split(market.quantity_caps(limits.max_quantity), 2)
     columns = {"Payoff height": st.column_config.NumberColumn(format="%.2f", help="Gross payoff at this strike, before premiums."),
                "Call quantity": st.column_config.NumberColumn(format="%.5f", help="Positive buys calls, negative sells calls."),
                "Midpoint edge": st.column_config.NumberColumn(help="Expected profit per unit hat before fees and spread. There are no hats at the outer strikes.")}
@@ -102,7 +104,7 @@ def show_metrics(basis, result):
     left.metric("Gross purchase cost", f"{costs.purchases:,.2f}", help="Ask prices plus buying fees.")
     right.metric("Sale proceeds", f"{costs.proceeds:,.2f}", help="Bid prices less selling fees.")
     left.metric("Entry fees", f"{costs.fees:,.2f}")
-    right.metric("Spread cost", f"{costs.spread_cost:,.2f}")
+    right.metric("Spread cost", "—" if np.isnan(costs.spread_cost) else f"{costs.spread_cost:,.2f}", help="Unavailable when a traded strike lacks a midpoint.")
     left.metric("Maximum profit", f"{result.max_profit:,.2f}", help="Best P&L at expiry. A negative value means every outcome loses money.")
     right.metric("Maximum loss", f"{result.max_loss:,.2f}")
     left.metric("Expected payoff", f"{result.expected_payoff:,.2f}")
@@ -111,36 +113,24 @@ def show_metrics(basis, result):
 
 def render_fem_page():
     mode = st.radio("Weight selection", ("Optimal", "Manual"), horizontal=True, label_visibility="collapsed")
-    st.sidebar.subheader("Simulated market")
-    spot = st.sidebar.number_input("Current spot", min_value=0.01, value=90000.0)
-    market_vol = st.sidebar.number_input("Implied volatility (% annual)", min_value=0.1, max_value=300.0, value=60.0, step=1.0) / 100
-    days = st.sidebar.number_input("Days to expiration", min_value=1, max_value=730, value=30)
-    years = days / 365
-    st.sidebar.caption("Black–Scholes midpoints with zero interest.")
-    fee = st.sidebar.number_input("Entry fee per call", min_value=0.0, value=0.0, step=0.01, help="Charged on both purchases and sales after netting by strike.")
-    spread = st.sidebar.number_input("Full bid–ask spread (%)", min_value=0.0, max_value=200.0, value=0.0, step=0.1,
-                                     help="A 2% spread places the bid 1% below midpoint and the ask 1% above.") / 100
+    source = st.sidebar.radio("Market", ("Simulated market", "Historical market"))
+    historical = source == "Historical market"
+    try:
+        basis, market, spot, benchmark, years = historical_market() if historical else simulated_market()
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    market_vol = None if historical else benchmark.volatility
+    premiums = market.premiums
 
     st.sidebar.subheader("My lognormal forecast")
-    if st.sidebar.checkbox("Match market assumptions"):
+    if not historical and st.sidebar.checkbox("Match market assumptions"):
         mean, forecast_vol = spot, market_vol
         st.sidebar.caption("At matching forecasts, expected profit equals zero before costs. Any execution costs reduce it.")
     else:
-        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=95000.0)
+        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=spot if historical else 95000.0)
         forecast_vol = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
 
-    st.sidebar.subheader("Finite element basis")
-    low = st.sidebar.number_input("Minimum strike", min_value=0.01, value=60000.0)
-    high = st.sidebar.number_input("Maximum strike", min_value=0.01, value=120000.0)
-    elements = st.sidebar.number_input("Elements", min_value=2, max_value=200, value=12)
-    if low >= high:
-        st.warning("Choose a maximum strike above the minimum.")
-        return
-    basis = PayoffBasis(low, high, elements)
-    st.sidebar.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes. Changing the grid resets manual weights.")
-
-    premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
-    market = MarketQuotes(premiums, fee, spread)
     forecast = LognormalForecast(mean, forecast_vol, years)
     moments = ForecastMoments.from_forecast(basis, forecast)
     unit_costs = basis.B.T @ premiums
@@ -150,7 +140,7 @@ def render_fem_page():
     edge = moments.g - unit_costs
 
     if st.session_state.get("fem_basis") != basis or "fem_manual" not in st.session_state:
-        reset_weights(basis)
+        reset_weights(basis, zero=historical or market.quantity_step > 0)
 
     if "fem_limits" not in st.session_state:
         st.session_state.fem_limits = TradingLimits(2.0, 1000.0)
@@ -159,7 +149,11 @@ def render_fem_page():
     with inputs:
         if mode == "Manual":
             st.caption("Edit the payoff heights. The two outer strikes stay at zero.")
-            result = evaluate(basis, market, moments, manual_weights(basis))
+            try:
+                result = evaluate(basis, market, moments, manual_weights(basis))
+            except ValueError as error:
+                st.warning(str(error))
+                return
         else:
             try:
                 result = optimised_portfolio(basis, market, moments, edge)
@@ -193,12 +187,29 @@ def render_fem_page():
         calls = pd.DataFrame({"Strike": basis.strikes, "Bid": market.bid, "Midpoint": premiums, "Ask": market.ask,
                               "Call quantity": result.quantities,
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
+        if historical:
+            calls["Bid size"] = market.bid_size
+            calls["Ask size"] = market.ask_size
+            st.caption("Midpoint edges are blank when a required quote is missing. The optimiser uses each available side independently.")
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    analysis, frontier, scenarios, comparison = st.tabs(["Portfolio P&L", "Efficient frontier", "Scenario analysis", "Densities & payoff shape"], key="fem_tabs", on_change="rerun")
+    labels = ["Portfolio P&L", "Efficient frontier", "Scenario analysis"]
+    if not historical:
+        labels.append("Densities & payoff shape")
+    tabs = st.tabs(labels, key=f"fem_tabs_{source}", on_change="rerun")
+    analysis, frontier, scenarios = tabs[:3]
     if analysis.open:
         with analysis:
-            plot_experiment(basis, result.weights, distribution, result.costs.net, edge)
+            if benchmark is None:
+                st.caption("Market curve unavailable. No valid forward or insufficient mark IVs around it.")
+            else:
+                label = "Forward" if historical else "Simulated mean"
+                vol_label = "ATM mark IV" if historical else "Simulated IV"
+                st.caption(f"**My forecast** · mean {mean:,.2f} USD · volatility {forecast_vol:.2%}   |   "
+                           f"**{label}** · {benchmark.mean:,.2f} USD · {vol_label} {benchmark.volatility:.2%}")
+                if historical:
+                    st.caption("The dashed curve approximates market pricing with one volatility. Only your forecast weights P&L.")
+            plot_experiment(basis, result.weights, distribution, result.costs.net, edge, benchmark)
     if frontier.open:
         with frontier:
             plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)
@@ -206,7 +217,6 @@ def render_fem_page():
         with scenarios:
             max_std = st.session_state.fem_limits.max_std if mode == "Optimal" and st.session_state.fem_method == 0 else None
             plot_scenarios(basis, result, forecast, spot, market_vol, max_std)
-    if comparison.open:
-        with comparison:
-            pricing_distribution = LognormalForecast(spot, market_vol, years).distribution
-            plot_comparison(basis, result.weights, mode, distribution, pricing_distribution, edge)
+    if not historical and tabs[3].open:
+        with tabs[3]:
+            plot_comparison(basis, result.weights, mode, distribution, benchmark.distribution, edge)

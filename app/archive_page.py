@@ -5,6 +5,7 @@ from io import StringIO
 
 import streamlit as st
 
+from option_archive import render_option_archive
 from common import CRYPTO_TICKERS, STOCK_TICKERS, read_archive_info, scaled_progress
 from data.archive.settings import save_archive_settings, settings_for
 from data.providers.binance import DATA_FILE as CRYPTO_DATA_FILE, update_crypto_price_array
@@ -18,7 +19,9 @@ DEFAULT_STOCK_TICKERS = ("NVDA", "AMD", "AVGO")
 def render_archive_page():
     st.header("Market data archive")
     st.caption("Choose what to keep locally. Plot and ML pages read this archive without downloading data.")
-    market = st.selectbox("Market", ("Crypto", "Stocks"), key="archive_market")
+    market = st.selectbox("Market", ("Crypto", "Stocks", "Options"), key="archive_market")
+    if market == "Options":
+        return render_option_archive()
     defaults = settings_for(
         market,
         DEFAULT_CRYPTO_TICKERS if market == "Crypto" else DEFAULT_STOCK_TICKERS,

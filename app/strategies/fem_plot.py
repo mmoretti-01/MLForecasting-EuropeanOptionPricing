@@ -5,14 +5,17 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 
-def plot_experiment(basis, weights, distribution, cost, edge):
+def plot_experiment(basis, weights, distribution, cost, edge, benchmark=None):
     first, second, third = st.columns(3)
     show_payoff = first.checkbox("Show gross payoff", value=True)
     show_hats = second.checkbox("Show individual weighted hats")
     show_calls = third.checkbox("Show call quantities", value=True)
 
     # Plot the central 99% of the forecast and include every strike exactly.
-    quantiles = distribution.ppf(np.linspace(0.005, 0.995, 501))
+    probabilities = np.linspace(0.005, 0.995, 501)
+    quantiles = distribution.ppf(probabilities)
+    if benchmark is not None:
+        quantiles = np.union1d(quantiles, benchmark.distribution.ppf(probabilities))
     grid = np.linspace(min(quantiles[0], basis.minimum_strike), max(quantiles[-1], basis.maximum_strike), 600)
     prices = np.unique(np.r_[grid, quantiles, basis.strikes])
     density = distribution.pdf(prices)
@@ -20,9 +23,12 @@ def plot_experiment(basis, weights, distribution, cost, edge):
     pnl = payoff - cost
     weighted = density * pnl
 
-    titles = ["Forecast density", "P&L (blue) and payoff (dashed)" if show_payoff else "Profit at expiration", "Probability-weighted P&L", "Midpoint edge per unit hat"]
+    titles = ["Price density at expiration", "P&L (blue) and payoff (dashed)" if show_payoff else "Profit at expiration", "Probability-weighted P&L", "Midpoint edge per unit hat"]
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.085, subplot_titles=titles)
-    fig.add_scatter(x=prices, y=density, name="Density", mode="lines", fill="tozeroy", line_color="#0d9488", row=1, col=1)
+    fig.add_scatter(x=prices, y=density, name="My forecast", mode="lines", fill="tozeroy", line_color="#0d9488", row=1, col=1)
+    if benchmark is not None:
+        fig.add_scatter(x=prices, y=benchmark.distribution.pdf(prices), name="Market (lognormal)", mode="lines",
+                        line=dict(color="#a478ed", dash="dash", width=2.5), row=1, col=1)
     if show_hats:
         for centre, weight in zip(basis.centres, weights):
             if weight:
@@ -48,8 +54,11 @@ def plot_experiment(basis, weights, distribution, cost, edge):
     fig.add_scatter(x=prices, y=weighted, name="Weighted P&L", mode="lines", line_width=0, row=3, col=1)
 
     edge = np.where(abs(edge) < 1e-12, 0, edge)
-    fig.add_bar(x=basis.centres, y=edge, name="Unit profit", width=0.75 * basis.h, marker_color=np.where(edge >= 0, "#0d9488", "#e05d47"), row=4, col=1)
-    fig.update_layout(height=940, hovermode="x unified", showlegend=False, margin=dict(t=45, b=20, l=15, r=15))
+    widths = basis.widths
+    fig.add_bar(x=basis.centres, y=edge, name="Unit profit", width=0.75 * np.minimum(widths[:-1], widths[1:]), marker_color=np.where(edge >= 0, "#0d9488", "#e05d47"), row=4, col=1)
+    for trace in fig.data:
+        trace.showlegend = trace.yaxis == "y"
+    fig.update_layout(height=940, hovermode="x unified", legend=dict(orientation="h", y=1.05, x=0.5, xanchor="center"), margin=dict(t=85, b=20, l=15, r=15))
     fig.update_xaxes(title_text="Underlying price at expiration", row=4, col=1)
     fig.update_yaxes(rangemode="tozero")
     st.plotly_chart(fig, width="stretch")

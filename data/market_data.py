@@ -53,6 +53,18 @@ class MarketData:
     def close(self, ticker):
         return self.candles(ticker)["Close"]
 
+    def close_at(self, ticker, timestamp):
+        """Use the last completed candle only while it is less than one interval old."""
+        if ticker not in self.tickers or not self.interval:
+            return None
+        timestamp = pd.to_datetime(timestamp, utc=True)
+        i = self.timestamps.searchsorted(timestamp, side="right") - 1
+        if i < 0 or timestamp - self.timestamps[i] >= pd.Timedelta(minutes=interval_to_minutes(self.interval)):
+            return None
+        price = self.close(ticker).iloc[i]
+        if np.isfinite(price) and price > 0:
+            return self.timestamps[i], float(price)
+
     def volume(self, ticker):
         return self.candles(ticker)["Volume"]
 

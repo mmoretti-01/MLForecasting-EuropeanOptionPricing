@@ -121,3 +121,64 @@ standard deviation. The black break-even curve and dashed blue risk
 limit use exact grid values wherever the levels cross the grid. The risk
 limit applies in Optimal mode with Trading limits enabled. Grid area
 does not measure the probability of a forecast error.
+
+### Historical option snapshots
+
+Open **Archive → Options**, choose BTC or ETH and set a historical date range.
+**Fetch missing option snapshots** requests only completed first days of
+the month from the free [Tardis Deribit archive](https://docs.tardis.dev/historical-data-details/deribit).
+The app streams the [ticker replay](https://docs.tardis.dev/api/http-api-reference)
+from 07:50 up to 08:00 UTC. Progress follows message arrival time.
+Each completed day becomes one
+`data/local/options/BTC/YYYY-MM-DD.parquet` file (or the ETH equivalent).
+Existing days are skipped. Browsing and changing filters work offline.
+
+Keep the latest exchange update for each unexpired inverse option
+received in the replay window. The maximum supported age is 10 minutes. A missing bid or ask stays missing.
+The five-minute default age limit is applied on read using exchange time.
+This measures ticker freshness, not the age of an individual standing order.
+The provider's underlying reference can be a future. Strike is in USD and
+premiums are in the base coin.
+
+```python
+import pandas as pd
+from data.option_data import OptionData
+
+data = OptionData("BTC", max_age_minutes=5)
+print(data.available_horizons())
+entry = data.timestamps[-1]
+expiry = data.snapshot(entry).expiration.min()
+chain = data.option_chain(entry, expiry)
+bids = chain.calls.bid_price.to_numpy()
+```
+
+For a fixed seven-day test, request exactly `entry + pd.Timedelta(days=7)`.
+Skip missing expiries. An available horizon counts a date with at least
+one eligible contract, without testing liquidity or portfolio feasibility.
+
+Use the saved calls in the FEM optimiser with a USD index price observed
+at entry and a fee in USD per call.
+
+```python
+from portfolio.fem import MarketQuotes, PayoffBasis
+
+basis = PayoffBasis.from_strikes(chain.strikes)
+market = MarketQuotes.from_chain(chain, index_price, fee=0)
+```
+
+Pass this basis and market to `optimise` or `efficient_frontier`. Purchases
+use the ask and sales use the bid. A missing side blocks that direction.
+If a traded strike lacks a midpoint, the spread cost is unknown but the
+net entry cost still uses the available quote. Each buy is capped by the displayed ask size and each sale by the bid
+size. The optimiser also applies the global quantity cap.
+
+Under Strategies → FEM Playground → Historical market, select a saved
+observation and expiry. The last completed Binance BTCUSDT or ETHUSDT close
+within one bar of entry supplies a USD proxy (1 USDT ≈ 1 USD). Override
+it with the Deribit index if available. If no local close qualifies, fetch
+one minute into the current session or enter a price manually. The playground uses USD accounting. Historical buys and sales use an
+editable increment (default 0.1 BTC contracts or 1 ETH contract). Confirm
+the historical trading rules before relying on these assumptions.
+The dashed pricing density uses a forward and interpolated ATM mark IV.
+Only the forecast density enters the objective.
+It does not replay fills or model coin settlement.

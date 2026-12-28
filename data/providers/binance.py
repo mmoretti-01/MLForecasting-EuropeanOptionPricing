@@ -19,6 +19,18 @@ KLINES_URL = "https://data-api.binance.vision/api/v3/klines"
 INFORMATION = (*OHLCV, "Quote volume", "Trades", "Taker buy base", "Taker buy quote")
 
 
+def fetch_minute_close(ticker, timestamp):
+    """Fetch only the one-minute candle ending at the observation time."""
+    end = int(timestamp.timestamp()) * 1000 - 1
+    params = {"symbol": ticker, "interval": "1m", "startTime": end - 59999, "endTime": end, "limit": 1}
+    response = requests.get(KLINES_URL, params=params, timeout=10)
+    response.raise_for_status()
+    rows = response.json()
+    if not rows or rows[0][6] != end:
+        raise ValueError(f"No {ticker} candle closed at the observation time.")
+    return float(rows[0][4])
+
+
 def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=730, interval="1h", output=DATA_FILE, progress_callback=None):
     tickers = tuple(tickers)
     interval_minutes = interval_to_minutes(interval)

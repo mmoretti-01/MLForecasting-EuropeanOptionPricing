@@ -13,14 +13,22 @@ frontier_points = st.cache_data(efficient_frontier, show_spinner="Calculating th
 
 
 def plot_frontier(basis, market, moments, limits, current, mode):
-    manual = evaluate(basis, market, moments, st.session_state.fem_manual)
+    try:
+        manual = evaluate(basis, market, moments, st.session_state.fem_manual)
+    except ValueError:
+        manual = None
     budget = limits.max_purchase
     budget_label = "unlimited" if budget is None else f"{budget:,.2f}"
     st.caption(f"Trading limits · {limits.max_quantity:g} calls per strike · maximum loss {limits.max_loss:,.2f} · purchase budget {budget_label}. "
                "Only the P&L standard deviation limit varies. Edit limits under Optimal → Trading limits.")
 
+    if market.quantity_step:
+        st.caption(f"Sampled portfolios in increments of {market.quantity_step:g} calls. Intermediate risks may be unattainable.")
+
     def violations(result):
         exceeded = []
+        if not market.valid_quantities(result.quantities):
+            exceeded.append("call increment")
         if max(abs(result.quantities)) > limits.max_quantity + 1e-7:
             exceeded.append("calls per strike")
         if result.max_loss > limits.max_loss + 1e-6:
@@ -30,7 +38,7 @@ def plot_frontier(basis, market, moments, limits, current, mode):
         return exceeded
 
     try:
-        extra_risks = (manual.standard_deviation, current.standard_deviation)
+        extra_risks = (manual.standard_deviation, current.standard_deviation) if manual else (current.standard_deviation,)
         points = frontier_points(basis, market, moments, limits, extra_risks)
     except ValueError as error:
         st.warning(f"Could not calculate the frontier. {error}")
@@ -39,7 +47,7 @@ def plot_frontier(basis, market, moments, limits, current, mode):
     risks = np.array([point.standard_deviation for point in points])
     profits = np.array([point.expected_profit for point in points])
     fig = go.Figure()
-    fig.add_scatter(x=risks, y=profits, mode="lines+markers", name="Efficient frontier", line=dict(color="#0d9488"),
+    fig.add_scatter(x=risks, y=profits, mode="markers" if market.quantity_step else "lines+markers", name="Efficient frontier", line=dict(color="#0d9488"),
                     hovertemplate="Standard deviation %{x:,.2f}<br>Expected profit %{y:,.2f}<extra></extra>")
     fig.add_scatter(x=[risks[-1]], y=[profits[-1]], mode="markers", name="No risk cap",
                     marker=dict(symbol="diamond", size=16, color="#a478ed"))
@@ -49,7 +57,8 @@ def plot_frontier(basis, market, moments, limits, current, mode):
             label += " (outside limits)"
         fig.add_scatter(x=[result.standard_deviation], y=[result.expected_profit], mode="markers", name=label, marker=dict(size=11, color=colour))
 
-    marker(manual, "Manual · current" if mode == "Manual" else "Manual", "#3284ef")
+    if manual:
+        marker(manual, "Manual · current" if mode == "Manual" else "Manual", "#3284ef")
     if mode == "Optimal":
         marker(current, "Current", "#e59328")
 
@@ -66,19 +75,20 @@ def plot_frontier(basis, market, moments, limits, current, mode):
                       legend=dict(orientation="h", y=-0.25), margin=dict(t=15, b=40), height=440)
     st.plotly_chart(fig, width="stretch")
 
-    exceeded = violations(manual)
-    if not exceeded:
-        match = np.argmin(abs(risks - manual.standard_deviation))
-        st.caption(f"At the manual risk budget, the best expected profit is {profits[match]:,.2f}. "
-                   f"Your manual portfolio earns {manual.expected_profit:,.2f} in expectation, a gap of {profits[match] - manual.expected_profit:,.2f}.")
-    else:
-        st.caption(f"The manual portfolio exceeds the limits for {', '.join(exceeded)}. Its expected profit is not directly comparable.")
+    if manual:
+        exceeded = violations(manual)
+        if not exceeded:
+            match = np.flatnonzero(risks <= manual.standard_deviation + 1e-6)[-1] if market.quantity_step else np.argmin(abs(risks - manual.standard_deviation))
+            st.caption(f"At the manual risk budget, the best expected profit is {profits[match]:,.2f}. "
+                       f"Your manual portfolio earns {manual.expected_profit:,.2f} in expectation, a gap of {profits[match] - manual.expected_profit:,.2f}.")
+        else:
+            st.caption(f"The manual portfolio exceeds the limits for {', '.join(exceeded)}. Its expected profit is not directly comparable.")
 
     left, middle, right = st.columns(3)
     left.metric("Inspected risk", f"{risks[index]:,.2f}")
     middle.metric("Inspected expected profit", f"{profits[index]:,.2f}")
     selected = points[index]
-    slope = 2 * selected.standard_deviation * selected.multiplier if selected.standard_deviation > 0 else None
+    slope = 2 * selected.standard_deviation * selected.multiplier if selected.multiplier is not None and selected.standard_deviation > 0 else None
     right.metric("Profit per extra $1 of risk", "—" if slope is None else f"${slope:.3f}",
                  help="Local change in optimal expected profit as you raise the risk limit. Beyond the uncapped optimum it is zero.")
 

@@ -9,6 +9,8 @@ from portfolio.fem import profit_sensitivities, scenario_grid
 
 def scenario_axes(forecast, spot, market_vol):
     mean, vol = forecast.mean, forecast.volatility
+    if market_vol is None:
+        market_vol = vol
     low, high, bottom, top = st.columns(4)
     minimum = low.number_input("Minimum mean", min_value=0.001, value=min(mean, spot) * 0.8, format="%.3f")
     maximum = high.number_input("Maximum mean", min_value=0.001, value=max(mean, spot) * 1.2, format="%.3f")
@@ -83,7 +85,8 @@ def plot_scenarios(basis, result, forecast, spot, market_vol, max_std):
         marker(spot, market_vol, "Forecast and market", "diamond", "#fbbf24")
     else:
         marker(forecast.mean, forecast.volatility, "My forecast", "circle", "#ffffff")
-        marker(spot, market_vol, "Market assumptions", "diamond", "#fbbf24")
+        if market_vol is not None:
+            marker(spot, market_vol, "Market assumptions", "diamond", "#fbbf24")
     fig.update_layout(xaxis_title="Change in expected expiration price", yaxis_title="Change in annual volatility (percentage points)",
                       legend=dict(orientation="h", y=-0.19), margin=dict(t=15, b=70), height=530)
     st.plotly_chart(fig, width="stretch")
