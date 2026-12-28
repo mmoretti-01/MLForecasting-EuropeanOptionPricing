@@ -92,3 +92,11 @@ Otherwise Clarabel solves the same problem with a second-order cone constraint
 on standard deviation. The displayed multiplier measures the local value of
 one extra unit of variance. Multiply it by twice the standard deviation limit
 for the marginal value of increasing the limit by one currency unit.
+
+Open **Efficient frontier** to compare expected profit after costs with
+P&L standard deviation. The app samples 21 risk budgets from zero to the
+optimum without a risk cap and adds the current and manual risk levels
+when inside that range. The slider previews a payoff without changing
+your trades. In Manual and L² modes the frontier uses the last saved
+trading limits or their defaults. Portfolios outside those limits are
+labelled separately. The curve is computed on opening the tab and cached.

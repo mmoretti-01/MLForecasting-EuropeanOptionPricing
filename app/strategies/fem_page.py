@@ -11,6 +11,7 @@ from portfolio.fem.expectation import payoff_moments, payoff_variance
 from portfolio.fem.execution import entry_costs
 from portfolio.fem.optimisation import optimal_weights, trading_solution
 from .fem_comparison import plot_comparison
+from .fem_frontier import plot_frontier
 from .fem_plot import plot_experiment
 
 
@@ -195,8 +196,11 @@ def render_fem_page():
         st.dataframe(calls, hide_index=True, width="stretch")
 
     market = LognormalForecast(spot, market_vol, years).distribution
-    analysis, comparison = st.tabs(["Portfolio P&L", "Densities & payoff shape"])
+    analysis, comparison, frontier = st.tabs(["Portfolio P&L", "Densities & payoff shape", "Efficient frontier"], key="fem_tabs", on_change="rerun")
     with analysis:
         plot_experiment(basis, weights, distribution, costs.net, edge)
     with comparison:
         plot_comparison(basis, weights, mode, distribution, market, edge)
+    if frontier.open:
+        with frontier:
+            plot_frontier(basis, weights, mode, g, mass_matrix, premiums, fee, spread)
