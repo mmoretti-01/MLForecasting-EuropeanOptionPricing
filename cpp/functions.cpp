@@ -1,136 +1,88 @@
 #include "functions.h"
 
+#include <algorithm>
 #include <cmath>
 
 int rolling_volatility(const double* returns, int length, int window, double* output)
 {
-    int output_length = length - window + 1;
-    double return_sum = 0.0;
-    double squared_return_sum = 0.0;
+    double sum = 0, squares = 0;
+    int missing = 0;
 
-    for (int j = 0; j < window; ++j)
-    {
-        return_sum += returns[j];
-        squared_return_sum += returns[j] * returns[j];
-    }
-
-    for (int start = 0; start < output_length; ++start)
-    {
-        output[start] = std::sqrt((squared_return_sum - return_sum * return_sum / window) / (window - 1));
-
-        if (start < output_length - 1)
-        {
-            double old_return = returns[start];
-            double new_return = returns[start + window];
-
-            return_sum += new_return - old_return;
-            squared_return_sum += new_return * new_return - old_return * old_return;
+    // Count missing observations separately so the sums recover when they leave.
+    auto update = [&](double value, int sign) {
+        if (!std::isfinite(value)) {
+            missing += sign;
+            return;
         }
-    }
+        sum += sign * value;
+        squares += sign * value * value;
+    };
 
-    return output_length;
+    for (int i = 0; i < length; ++i) {
+        if (i >= window) update(returns[i - window], -1);
+        update(returns[i], 1);
+        if (i + 1 < window) continue;
+
+        double variance = (squares - sum * sum / window) / (window - 1);
+        output[i + 1 - window] = missing ? NAN : std::sqrt(std::max(0.0, variance));
+    }
+    return length - window + 1;
 }
 
 int rolling_semivolatility(const double* returns, int length, int window, int positive, double* output)
 {
-    int output_length = length - window + 1;
-    double squared_return_sum = 0.0;
+    double squares = 0;
+    int missing = 0;
 
-    for (int j = 0; j < window; ++j)
-    {
-        double value = returns[j];
-
-        if (positive == 1 && value > 0)
-        {
-            squared_return_sum += value * value;
+    auto update = [&](double value, int sign) {
+        if (!std::isfinite(value)) {
+            missing += sign;
+            return;
         }
+        if (positive ? value > 0 : value < 0) squares += sign * value * value;
+    };
 
-        if (positive == 0 && value < 0)
-        {
-            squared_return_sum += value * value;
-        }
+    for (int i = 0; i < length; ++i) {
+        if (i >= window) update(returns[i - window], -1);
+        update(returns[i], 1);
+        if (i + 1 < window) continue;
+
+        output[i + 1 - window] = missing ? NAN : std::sqrt(std::max(0.0, squares / window));
     }
-
-    for (int start = 0; start < output_length; ++start)
-    {
-        output[start] = std::sqrt(squared_return_sum / window);
-
-        if (start < output_length - 1)
-        {
-            double old_return = returns[start];
-            double new_return = returns[start + window];
-            double old_squared_return = 0.0;
-            double new_squared_return = 0.0;
-
-            if (positive == 1 && old_return > 0)
-            {
-                old_squared_return = old_return * old_return;
-            }
-
-            if (positive == 0 && old_return < 0)
-            {
-                old_squared_return = old_return * old_return;
-            }
-
-            if (positive == 1 && new_return > 0)
-            {
-                new_squared_return = new_return * new_return;
-            }
-
-            if (positive == 0 && new_return < 0)
-            {
-                new_squared_return = new_return * new_return;
-            }
-
-            squared_return_sum += new_squared_return - old_squared_return;
-        }
-    }
-
-    return output_length;
+    return length - window + 1;
 }
 
-int rolling_correlation(const double* first_returns, const double* second_returns, int length, int window, double* output)
+int rolling_correlation(const double* first, const double* second, int length, int window, double* output)
 {
-    int output_length = length - window + 1;
-    double first_sum = 0.0;
-    double second_sum = 0.0;
-    double first_squared_sum = 0.0;
-    double second_squared_sum = 0.0;
-    double product_sum = 0.0;
+    double sum_x = 0, sum_y = 0, squares_x = 0, squares_y = 0, products = 0;
+    int missing = 0;
 
-    for (int j = 0; j < window; ++j)
-    {
-        double first_value = first_returns[j];
-        double second_value = second_returns[j];
-
-        first_sum += first_value;
-        second_sum += second_value;
-        first_squared_sum += first_value * first_value;
-        second_squared_sum += second_value * second_value;
-        product_sum += first_value * second_value;
-    }
-
-    for (int start = 0; start < output_length; ++start)
-    {
-        double numerator = window * product_sum - first_sum * second_sum;
-        double first_variance_sum = window * first_squared_sum - first_sum * first_sum;
-        double second_variance_sum = window * second_squared_sum - second_sum * second_sum;
-        output[start] = numerator / std::sqrt(first_variance_sum * second_variance_sum);
-
-        if (start < output_length - 1)
-        {
-            double old_first = first_returns[start];
-            double old_second = second_returns[start];
-            double new_first = first_returns[start + window];
-            double new_second = second_returns[start + window];
-
-            first_sum += new_first - old_first;
-            second_sum += new_second - old_second;
-            first_squared_sum += new_first * new_first - old_first * old_first;
-            second_squared_sum += new_second * new_second - old_second * old_second;
-            product_sum += new_first * new_second - old_first * old_second;
+    auto update = [&](int i, int sign) {
+        double x = first[i], y = second[i];
+        if (!std::isfinite(x) || !std::isfinite(y)) {
+            missing += sign;
+            return;
         }
-    }
+        sum_x += sign * x;
+        sum_y += sign * y;
+        squares_x += sign * x * x;
+        squares_y += sign * y * y;
+        products += sign * x * y;
+    };
 
-    return output_length;
+    for (int i = 0; i < length; ++i) {
+        if (i >= window) update(i - window, -1);
+        update(i, 1);
+        if (i + 1 < window) continue;
+
+        double numerator = window * products - sum_x * sum_y;
+        double variance_x = window * squares_x - sum_x * sum_x;
+        double variance_y = window * squares_y - sum_y * sum_y;
+        int start = i + 1 - window;
+        if (missing || variance_x <= 0 || variance_y <= 0)
+            output[start] = NAN;
+        else
+            output[start] = std::clamp(numerator / std::sqrt(variance_x * variance_y), -1.0, 1.0);
+    }
+    return length - window + 1;
 }

@@ -25,16 +25,30 @@ def put_price(spot_price, strike_price, time_to_expiry, risk_free_rate, volatili
 
 
 def implied_volatility(market_price, spot_price, strike_price, time_to_expiry, risk_free_rate, option_type="call"):
-    """Find annualized volatility by bisection; assumes a valid call or put market price."""
-    lower_volatility = 0.0
-    upper_volatility = 5.0
+    """Find the annual volatility that reproduces a feasible European quote."""
+    if option_type not in ("call", "put") or min(spot_price, strike_price, time_to_expiry) <= 0:
+        raise ValueError("Choose positive prices, a positive maturity and a call or put.")
 
-    for _ in range(100):
-        volatility = (lower_volatility + upper_volatility) / 2
-        model_price = call_price(spot_price, strike_price, time_to_expiry, risk_free_rate, volatility) if option_type == "call" else put_price(spot_price, strike_price, time_to_expiry, risk_free_rate, volatility)
-        if model_price < market_price:
-            lower_volatility = volatility
+    discounted_strike = strike_price * math.exp(-risk_free_rate * time_to_expiry)
+    if option_type == "call":
+        price = call_price
+        lower, upper = max(0, spot_price - discounted_strike), spot_price
+    else:
+        price = put_price
+        lower, upper = max(0, discounted_strike - spot_price), discounted_strike
+    if not lower <= market_price < upper:
+        raise ValueError(f"The {option_type} quote must be at least {lower:.6g} and below {upper:.6g}.")
+    if market_price == lower:
+        return 0.0
+
+    low, high = 0.0, 1.0
+    while price(spot_price, strike_price, time_to_expiry, risk_free_rate, high) < market_price:
+        high *= 2
+
+    for _ in range(60):
+        volatility = (low + high) / 2
+        if price(spot_price, strike_price, time_to_expiry, risk_free_rate, volatility) < market_price:
+            low = volatility
         else:
-            upper_volatility = volatility
-
-    return (lower_volatility + upper_volatility) / 2
+            high = volatility
+    return (low + high) / 2

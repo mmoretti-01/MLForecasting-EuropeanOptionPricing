@@ -213,7 +213,7 @@ def _risk_solver(objective, trades, A, b, caps, covariance):
     return solve
 
 
-def efficient_frontier(basis, market, forecast, limits, extra_risks=()):
+def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
     """Vary only the risk budget, including the comparison portfolios' risk levels."""
     market.check_grid(basis)
     unit_costs = basis.B.T @ market.reference_prices
@@ -225,14 +225,19 @@ def efficient_frontier(basis, market, forecast, limits, extra_risks=()):
         return [best]
 
     if market.quantity_step:
-        caps = np.unique(np.clip(np.r_[np.linspace(0, end, 7), extra_risks], 0, end))
-        points = [evaluate(basis, market, forecast, np.zeros_like(weights))]
+        caps = np.unique(np.clip(np.r_[np.linspace(0, end, samples), extra_risks], 0, end))
+        candidates = [evaluate(basis, market, forecast, np.zeros_like(weights)), best]
+        covariance = forecast.covariance
         for cap in caps[1:-1]:
-            w = _lot_solution(*problem, market.quantity_step, forecast.covariance, cap, weights)
-            point = evaluate(basis, market, forecast, w)
-            if point.expected_profit > points[-1].expected_profit + 1e-8:
+            w = _lot_solution(*problem, market.quantity_step, covariance, cap, weights)
+            candidates.append(evaluate(basis, market, forecast, w))
+
+        # Different caps can yield the same portfolio. Keep the lowest risk for each profit.
+        points = []
+        for point in sorted(candidates, key=lambda p: (p.standard_deviation, -p.expected_profit)):
+            if not points or point.expected_profit > points[-1].expected_profit + 1e-8:
                 points.append(point)
-        return points + [best]
+        return points
 
     caps = np.unique(np.clip(np.r_[np.linspace(0, end, 21), extra_risks], 0, end))
     solve = _risk_solver(*problem, forecast.covariance)

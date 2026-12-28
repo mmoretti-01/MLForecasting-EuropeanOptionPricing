@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from data.archive.merge import merge_archive_data
+from data.archive.merge import update_history
 from data.market_data import MarketData
 
 INFORMATION = ("Open", "High", "Low", "Close", "Volume")
@@ -19,7 +19,7 @@ def fetch_prices(ticker="AAPL", period="5d", interval="1h", start=None, end=None
     return ticker_data.history(start=start, end=end, interval=interval)
 
 
-def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None, output=DATA_FILE, progress_callback=None):
+def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None, output=DATA_FILE, progress_callback=None, end=None):
     """Fetch OHLCV history and save it as a labeled 3D NumPy array."""
     if isinstance(tickers, str):
         tickers = (tickers,)
@@ -28,7 +28,7 @@ def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None,
     histories = {}
     completed = 0
     if days is not None:
-        end = datetime.now(timezone.utc)
+        end = end or datetime.now(timezone.utc)
         start = end - timedelta(days=days)
         chunk_days = 7 if interval == "1m" else days
         chunks_per_ticker = (days + chunk_days - 1) // chunk_days
@@ -93,18 +93,7 @@ def update_price_array(tickers=("AAPL",), days=30, interval="1h", output=DATA_FI
         return export_price_array(tickers=tickers, days=days, interval=interval, output=output, progress_callback=progress_callback)
 
     end = datetime.now(timezone.utc)
-    retention_start = end - timedelta(days=days)
-    oldest_timestamp = archive.timestamps[0].to_pydatetime()
-    last_timestamp = archive.timestamps[-1].to_pydatetime()
-    missing_days = max(1, (end - last_timestamp).days + 1, (oldest_timestamp - retention_start).days + 1)
-    update_days = min(days, missing_days)
-    temporary_output = output.with_name(f".{output.stem}_update.npz")
-    new_data = export_price_array(tickers=tickers, days=update_days, interval=interval, output=temporary_output, progress_callback=progress_callback)
-    new_timestamps = MarketData(temporary_output).timestamp_strings
-    temporary_output.unlink()
-    data = merge_archive_data(archive.data, archive.timestamp_strings, new_data, new_timestamps, tickers, archive.information, interval, days, end, output)
-    print(f"Updated stock archive with shape {data.shape} at {output}")
-    return data
+    return update_history(archive, days, end, export_price_array, progress_callback)
 
 
 if __name__ == "__main__":

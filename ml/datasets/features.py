@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+from scipy.signal import lfilter
 
 from data.time_utils import days_to_bars
 from analysis import rolling_correlation, rolling_semivolatility, rolling_volatility, simple_returns
@@ -32,10 +33,8 @@ def build_past_features(prices, timestamps, target_ticker, related_tickers, wind
 
     if required is None or "ewma_variance" in required:
         decay = 0.94 ** (1 / bars_per_day)
-        variance = np.zeros(len(timestamps))
-        for i in range(1, len(timestamps)):
-            variance[i] = decay * variance[i - 1] + (1 - decay) * log_returns[i] ** 2
-        frame["ewma_variance"] = variance
+        # EWMA updates the previous variance with the latest squared log return.
+        frame["ewma_variance"] = lfilter([1 - decay], [1, -decay], log_returns**2)
 
     if required is None or "rolling_volatility" in required:
         frame["rolling_volatility"] = np.r_[np.full(window, np.nan), rolling_volatility(target_returns, window)]

@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from .fem_market import historical_market, simulated_market
-from portfolio.forecasts import LognormalForecast
+from .fem_forecast import price_forecast
 from portfolio.fem import ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
@@ -116,22 +116,15 @@ def render_fem_page():
     source = st.sidebar.radio("Market", ("Simulated market", "Historical market"))
     historical = source == "Historical market"
     try:
-        basis, market, spot, benchmark, years = historical_market() if historical else simulated_market()
+        basis, market, spot, benchmark, years, saved = historical_market() if historical else simulated_market()
     except ValueError as error:
         st.warning(str(error))
         return
     market_vol = None if historical else benchmark.volatility
     premiums = market.premiums
 
-    st.sidebar.subheader("My lognormal forecast")
-    if not historical and st.sidebar.checkbox("Match market assumptions"):
-        mean, forecast_vol = spot, market_vol
-        st.sidebar.caption("At matching forecasts, expected profit equals zero before costs. Any execution costs reduce it.")
-    else:
-        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=spot if historical else 95000.0)
-        forecast_vol = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
-
-    forecast = LognormalForecast(mean, forecast_vol, years)
+    forecast = price_forecast(spot, years, market_vol, saved)
+    mean, forecast_vol = forecast.mean, forecast.volatility
     moments = ForecastMoments.from_forecast(basis, forecast)
     unit_costs = basis.B.T @ premiums
     # Identical densities have zero edge. Do not optimise quadrature noise.

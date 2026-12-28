@@ -76,12 +76,13 @@ def forecast_controls(market, target_ticker, task, archive_info):
             if task == "volatility_comparison":
                 maximum_horizon = 7 * bars_per_day
             else:
-                maximum_horizon = 7 * bars_per_day if task == "volatility" else 1440
+                weekly_limit = task == "volatility" or (task == "return" and market == "Crypto")
+                maximum_horizon = 7 * bars_per_day if weekly_limit else 1440
                 horizon = slider_with_number("Prediction horizon (bars)", min_value=1, max_value=maximum_horizon, value=min(60, maximum_horizon), key="prediction_horizon")
                 horizon_days = max(1, math.ceil(horizon / bars_per_day))
         if task in {"volatility", "volatility_comparison"}:
             st.caption(f"Maximum: 7 days ({maximum_horizon:,} bars at {interval}). Current horizon: about {horizon / bars_per_day:.2f} days.")
-        minimum_block_days = horizon_days + 1 if task in {"volatility", "volatility_comparison", "kou_parameters"} else 1
+        minimum_block_days = horizon_days + 1 if task in {"volatility", "volatility_comparison", "kou_parameters"} else horizon_days
         default_block_days = max(7, horizon_days + 7) if task in {"volatility", "volatility_comparison", "kou_parameters"} else (1 if market == "Stocks" else 7)
         minimum_train_days = kou_window_days + horizon_days + 7 if task == "kou_parameters" else (3 if market == "Stocks" else 14)
         minimum_train_days += max(har_windows_days, default=1) if har_windows_days else 0

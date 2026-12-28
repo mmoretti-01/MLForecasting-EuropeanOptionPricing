@@ -36,9 +36,4 @@ def rolling_semivolatility(returns, window, direction):
     if len(returns) < window:
         return np.empty(0, dtype=float)
 
-    if direction == "positive":
-        returns = np.maximum(returns, 0)
-    else:
-        returns = np.minimum(returns, 0)
-
     return cpp_rolling_semivolatility(returns, window, direction)

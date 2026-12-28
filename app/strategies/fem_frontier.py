@@ -17,13 +17,16 @@ def plot_frontier(basis, market, moments, limits, current, mode):
         manual = evaluate(basis, market, moments, st.session_state.fem_manual)
     except ValueError:
         manual = None
+    if mode == "Optimal" and manual and not np.any(manual.quantities):
+        manual = None
     budget = limits.max_purchase
     budget_label = "unlimited" if budget is None else f"{budget:,.2f}"
     st.caption(f"Trading limits · {limits.max_quantity:g} calls per strike · maximum loss {limits.max_loss:,.2f} · purchase budget {budget_label}. "
                "Only the P&L standard deviation limit varies. Edit limits under Optimal → Trading limits.")
 
+    samples = 7
     if market.quantity_step:
-        st.caption(f"Sampled portfolios in increments of {market.quantity_step:g} calls. Intermediate risks may be unattainable.")
+        samples = st.selectbox("Risk budgets to sample", [7, 13, 21], help="More budgets can reveal other portfolios but take longer to optimise.")
 
     def violations(result):
         exceeded = []
@@ -39,7 +42,7 @@ def plot_frontier(basis, market, moments, limits, current, mode):
 
     try:
         extra_risks = (manual.standard_deviation, current.standard_deviation) if manual else (current.standard_deviation,)
-        points = frontier_points(basis, market, moments, limits, extra_risks)
+        points = frontier_points(basis, market, moments, limits, extra_risks, samples)
     except ValueError as error:
         st.warning(f"Could not calculate the frontier. {error}")
         return
@@ -47,7 +50,12 @@ def plot_frontier(basis, market, moments, limits, current, mode):
     risks = np.array([point.standard_deviation for point in points])
     profits = np.array([point.expected_profit for point in points])
     fig = go.Figure()
-    fig.add_scatter(x=risks, y=profits, mode="markers" if market.quantity_step else "lines+markers", name="Efficient frontier", line=dict(color="#0d9488"),
+    if market.quantity_step:
+        st.caption(f"{len(points)} distinct portfolios · {market.quantity_step:g} calls per step. Dots show attainable portfolios. "
+                   "Straight lines connect the sampled portfolios as a visual guide.")
+    fig.add_scatter(x=risks, y=profits, mode="lines+markers", name="Sampled frontier" if market.quantity_step else "Efficient frontier",
+                    line=dict(color="#0d9488", shape="linear", width=2),
+                    marker=dict(size=9, color="#0d9488"),
                     hovertemplate="Standard deviation %{x:,.2f}<br>Expected profit %{y:,.2f}<extra></extra>")
     fig.add_scatter(x=[risks[-1]], y=[profits[-1]], mode="markers", name="No risk cap",
                     marker=dict(symbol="diamond", size=16, color="#a478ed"))
@@ -63,16 +71,20 @@ def plot_frontier(basis, market, moments, limits, current, mode):
         marker(current, "Current", "#e59328")
 
     if len(points) == 1:
-        st.info("The best portfolio already has zero forecast risk. There is no trade-off to plot.")
+        st.info("Only one distinct portfolio was found at these risk budgets.")
         index = 0
     else:
         default = int(np.argmin(abs(risks - current.standard_deviation)))
-        index = st.select_slider("Inspect a portfolio by P&L standard deviation", options=range(len(points)), value=default,
-                                 format_func=lambda i: f"{risks[i]:,.2f}")
+        if market.quantity_step:
+            index = st.selectbox("Inspect a sampled portfolio", range(len(points)), index=default,
+                                 format_func=lambda i: f"Risk {risks[i]:,.2f} · Expected profit {profits[i]:,.2f}")
+        else:
+            index = st.select_slider("Inspect a portfolio by P&L standard deviation", options=range(len(points)), value=default,
+                                     format_func=lambda i: f"{risks[i]:,.2f}")
     fig.add_scatter(x=[risks[index]], y=[profits[index]], mode="markers", name="Inspecting",
-                    marker=dict(symbol="circle-open", size=22, color="#e59328", line_width=2))
+                    marker=dict(symbol="circle-open", size=28, color="#64748b", line_width=2))
     fig.update_layout(xaxis_title="P&L standard deviation", yaxis_title="Expected profit after costs",
-                      legend=dict(orientation="h", y=-0.25), margin=dict(t=15, b=40), height=440)
+                      legend=dict(orientation="h", y=-0.25), margin=dict(t=45, b=50), height=460)
     st.plotly_chart(fig, width="stretch")
 
     if manual:
@@ -88,9 +100,12 @@ def plot_frontier(basis, market, moments, limits, current, mode):
     left.metric("Inspected risk", f"{risks[index]:,.2f}")
     middle.metric("Inspected expected profit", f"{profits[index]:,.2f}")
     selected = points[index]
-    slope = 2 * selected.standard_deviation * selected.multiplier if selected.multiplier is not None and selected.standard_deviation > 0 else None
-    right.metric("Profit per extra $1 of risk", "—" if slope is None else f"${slope:.3f}",
-                 help="Local change in optimal expected profit as you raise the risk limit. Beyond the uncapped optimum it is zero.")
+    if market.quantity_step:
+        right.metric("Inspected maximum loss", f"{selected.max_loss:,.2f}")
+    else:
+        slope = 2 * selected.standard_deviation * selected.multiplier if selected.multiplier is not None else None
+        right.metric("Profit per extra $1 of risk", "—" if slope is None else f"${slope:.3f}",
+                     help="Local change in optimal expected profit as you raise the risk limit. Beyond the uncapped optimum it is zero.")
 
     heights = np.r_[0, selected.weights, 0]
     shape = go.Figure()

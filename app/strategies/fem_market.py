@@ -11,6 +11,7 @@ from data.providers.binance import DATA_FILE, fetch_minute_close
 from options.black_scholes import call_price
 from portfolio.forecasts import LognormalForecast
 from portfolio.fem import MarketQuotes, PayoffBasis
+from .fem_forecast import saved_inputs
 
 
 def entry_fee():
@@ -68,6 +69,7 @@ def historical_market():
     expiry = st.sidebar.selectbox("Expiration (UTC)", sorted(quotes.expiration.unique()), format_func=expiry_label)
     chain = OptionChain(entry, expiry, quotes[quotes.expiration == expiry])
     basis = PayoffBasis.from_strikes(chain.strikes)
+    saved = saved_inputs(coin + "USDT", entry, expiry)
     spot = entry_price(coin, entry)
     fee = entry_fee()
     st.caption(f"Deribit · {coin} calls · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC · {len(chain.strikes)} strikes")
@@ -83,22 +85,26 @@ def historical_market():
     years = chain.time_to_expiry / pd.Timedelta(days=365)
     implied = chain.forward_and_atm_iv()
     benchmark = LognormalForecast(*implied, years) if implied else None
-    return basis, market, spot, benchmark, years
+    return basis, market, spot, benchmark, years, saved
 
 
 def simulated_market():
-    spot = st.sidebar.number_input("Current spot", min_value=0.01, value=90000.0)
+    saved = saved_inputs()
+    if saved:
+        spot, years = saved.spot, saved.years
+        st.sidebar.caption(f"Forecast spot {spot:,.2f} · {years * 365:g} days to expiration")
+    else:
+        spot = st.sidebar.number_input("Current spot", min_value=0.01, value=90000.0)
+        years = st.sidebar.number_input("Days to expiration", min_value=1, max_value=730, value=30) / 365
     market_vol = st.sidebar.number_input("Implied volatility (% annual)", min_value=0.1, max_value=300.0, value=60.0, step=1.0) / 100
-    days = st.sidebar.number_input("Days to expiration", min_value=1, max_value=730, value=30)
-    years = days / 365
     st.sidebar.caption("Black–Scholes midpoints with zero interest.")
     fee = entry_fee()
     spread = st.sidebar.number_input("Full bid–ask spread (%)", min_value=0.0, max_value=200.0, value=0.0, step=0.1,
                                      help="A 2% spread places the bid 1% below midpoint and the ask 1% above.") / 100
 
     st.sidebar.subheader("Finite element basis")
-    low = st.sidebar.number_input("Minimum strike", min_value=0.01, value=60000.0)
-    high = st.sidebar.number_input("Maximum strike", min_value=0.01, value=120000.0)
+    low = st.sidebar.number_input("Minimum strike", min_value=0.01, value=float(spot * 2 / 3) if saved else 60000.0)
+    high = st.sidebar.number_input("Maximum strike", min_value=0.01, value=float(spot * 4 / 3) if saved else 120000.0)
     elements = st.sidebar.number_input("Elements", min_value=2, max_value=200, value=12)
     if low >= high:
         st.warning("Choose a maximum strike above the minimum.")
@@ -110,4 +116,4 @@ def simulated_market():
     step = st.sidebar.number_input("Call quantity increment", min_value=0.0, value=0.0, step=0.1, format="%.4f",
                                    help="A positive step uses trading limits. Zero allows continuous quantities and the L² method.")
     market = MarketQuotes(premiums, fee, spread, quantity_step=step)
-    return basis, market, spot, LognormalForecast(spot, market_vol, years), years
+    return basis, market, spot, LognormalForecast(spot, market_vol, years), years, saved

@@ -182,3 +182,17 @@ the historical trading rules before relying on these assumptions.
 The dashed pricing density uses a forward and interpolated ATM mark IV.
 Only the forecast density enters the objective.
 It does not replay fills or model coin settlement.
+
+### Saved forecasts in the FEM Playground
+
+Run Return and/or Volatility in Forecasting. The session keeps the latest
+run of each task. Choose either model in the playground and leave any
+other input on Manual. The simulated market uses the latest common
+holdout origin, its spot and the selected forecast horizon. A historical
+chain requires matching BTCUSDT or ETHUSDT predictions at the exact
+observation time with a horizon ending at expiry.
+
+The terminal mean uses entry spot times (1 + predicted simple return).
+The annual volatility input is predicted period realised volatility
+divided by the square root of the horizon in years. This approximates
+the terminal distribution with a lognormal model.

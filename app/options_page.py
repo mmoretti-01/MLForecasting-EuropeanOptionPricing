@@ -24,7 +24,11 @@ def render_options_page():
         time_to_expiry_days = st.sidebar.number_input("Days to expiry", min_value=1, value=30)
         risk_free_rate = st.sidebar.number_input("Risk-free rate (%)", min_value=0.0, value=4.0, step=0.1) / 100
         market_option_price = st.sidebar.number_input("Market option price", min_value=0.01, value=3.50, step=0.05)
-        implied_vol = implied_volatility(market_option_price, spot_price, strike_price, time_to_expiry_days / 365, risk_free_rate, option_type)
+        try:
+            implied_vol = implied_volatility(market_option_price, spot_price, strike_price, time_to_expiry_days / 365, risk_free_rate, option_type)
+        except ValueError as error:
+            st.warning(str(error))
+            return
         st.metric(f"Black–Scholes implied volatility · {option_type}", f"{implied_vol:.2%}")
         st.caption("This calculation uses the market quote and Black–Scholes; it does not use an ML forecast.")
         return

@@ -52,8 +52,9 @@ def train_models(market: MarketData, forecast: ForecastSettings, validation=Vali
         if task == "volatility":
             context = dataset[(dataset["timestamp"] > train["timestamp"].max()) & (dataset["timestamp"] <= test["timestamp"].max())]
             return train_volatility(train, test, selected_features, selected_target, model_names, tree_max_depth, har_features, horizon, context, include_predictions=include_predictions)
-        selected_task = train_direction if task == "direction" else train_return
-        return selected_task(train, test, selected_features, selected_target, model_names, tree_max_depth, har_features)
+        if task == "return":
+            return train_return(train, test, selected_features, selected_target, model_names, tree_max_depth, har_features, include_predictions)
+        return train_direction(train, test, selected_features, selected_target, model_names, tree_max_depth, har_features)
 
     def report_evaluation_progress(fraction, message):
         if progress_callback:
@@ -61,7 +62,7 @@ def train_models(market: MarketData, forecast: ForecastSettings, validation=Vali
 
     folds, average, final_test = evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=report_evaluation_progress)
     results = WalkForwardResult(forecast, models, interval, features, folds, average, final_test)
-    if task in ("volatility", "kou_parameters"):
+    if task in ("return", "volatility", "kou_parameters"):
         duration = pd.Timedelta(minutes=horizon * interval_minutes)
         timestamp = final_test.timestamps[-1]
         actual = final_test.actual_values[-1]

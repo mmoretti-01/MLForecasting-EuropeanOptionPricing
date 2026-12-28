@@ -10,7 +10,7 @@ import requests
 
 from data.time_utils import days_to_bars, interval_to_minutes
 from data.providers.yahoo import INFORMATION as OHLCV
-from data.archive.merge import merge_archive_data
+from data.archive.merge import update_history
 from data.market_data import MarketData
 
 
@@ -31,11 +31,11 @@ def fetch_minute_close(ticker, timestamp):
     return float(rows[0][4])
 
 
-def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=730, interval="1h", output=DATA_FILE, progress_callback=None):
+def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=730, interval="1h", output=DATA_FILE, progress_callback=None, end=None):
     tickers = tuple(tickers)
     interval_minutes = interval_to_minutes(interval)
     interval_seconds = interval_minutes * 60
-    end_seconds = int(datetime.now(timezone.utc).timestamp() // interval_seconds) * interval_seconds
+    end_seconds = int((end or datetime.now(timezone.utc)).timestamp() // interval_seconds) * interval_seconds
     end = datetime.fromtimestamp(end_seconds, timezone.utc)
     start = end - timedelta(days=days)
     start_ms = int(start.timestamp() * 1000)
@@ -97,19 +97,4 @@ def update_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=73
     interval_minutes = interval_to_minutes(interval)
     end_seconds = int(datetime.now(timezone.utc).timestamp() // (interval_minutes * 60)) * interval_minutes * 60
     end = datetime.fromtimestamp(end_seconds, timezone.utc)
-    retention_start = end - timedelta(days=days)
-    oldest_timestamp = archive.timestamps[0].to_pydatetime()
-    last_timestamp = archive.timestamps[-1].to_pydatetime()
-    missing_days = max(
-        ceil((end - last_timestamp).total_seconds() / 86400) + 1,
-        ceil((oldest_timestamp - retention_start).total_seconds() / 86400) + 1,
-    )
-    update_days = min(days, max(2, missing_days))
-    temporary_output = output.with_name(f".{output.stem}_update.npz")
-    new_data = export_crypto_price_array(tickers, update_days, interval, temporary_output, progress_callback)
-
-    new_timestamps = MarketData(temporary_output).timestamp_strings
-    temporary_output.unlink()
-    data = merge_archive_data(archive.data, archive.timestamp_strings, new_data, new_timestamps, tickers, archive.information, interval, days, end, output, close_times=True)
-    print(f"Updated crypto archive with shape {data.shape} at {output}")
-    return data
+    return update_history(archive, days, end, export_crypto_price_array, progress_callback, close_times=True)

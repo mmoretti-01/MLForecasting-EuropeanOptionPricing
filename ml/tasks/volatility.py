@@ -85,7 +85,7 @@ def train_volatility(train, test, features, target, model_names, tree_max_depth,
         mae, qlike, predicted_volatility = score_variance_forecast(actual_variance, predicted_variance)
         scores[f"{model_name} · MAE"] = mae
         scores[f"{model_name} · QLIKE"] = qlike
-        if model_name in {name.replace("_", " ").title() for name in model_names}:
+        if include_predictions:
             predictions_by_model[model_name.lower().replace(" ", "_")] = predicted_volatility.tolist()
     if include_predictions:
         return scores, predictions_by_model

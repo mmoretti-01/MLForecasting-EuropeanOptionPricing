@@ -48,9 +48,10 @@ def render_forecasting_page(market, tickers, archive_info):
                 st.session_state["volatility_comparison_runs"] = results
                 st.session_state["volatility_comparison_signature"] = comparison_signature
             else:
-                if task in ("volatility", "kou_parameters"):
+                if task in ("return", "volatility", "kou_parameters"):
                     save_forecast(task, results)
-                    st.caption(f"Saved {target_ticker} for Option pricing in this session.")
+                    destination = {"return": "FEM Playground", "volatility": "FEM Playground and Option pricing", "kou_parameters": "Option pricing"}
+                    st.caption(f"Saved {target_ticker} for {destination[task]} in this session.")
                 render_ml_results(results)
         except Exception as error:
             st.error(f"The ML analysis could not be completed: {error}")

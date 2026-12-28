@@ -88,7 +88,9 @@ def european_price(spot_price, strike_price, time_to_expiry, risk_free_rate, par
     upward_probability = parameters.upward_jump_probability
     upward_rate = parameters.upward_jump_rate
     downward_rate = parameters.downward_jump_rate
-    if jump_intensity * time_to_expiry > 8 or upward_rate < 1.05 or downward_rate < 0.05:
+    # The Hh series multiplies tiny tails by exp(scale² / 2). Switch before cancellation or overflow.
+    scale = volatility * math.sqrt(time_to_expiry) * max(upward_rate, downward_rate + 1)
+    if scale > 5 or jump_intensity * time_to_expiry > 8 or upward_rate < 1.05 or downward_rate < 0.05:
         call_probability = fourier_tail_probability(math.log(strike_price / spot_price), time_to_expiry, risk_free_rate, volatility, jump_intensity, upward_probability, upward_rate, downward_rate, share_measure=True)
         exercise_probability = fourier_tail_probability(math.log(strike_price / spot_price), time_to_expiry, risk_free_rate, volatility, jump_intensity, upward_probability, upward_rate, downward_rate)
         call_price = spot_price * call_probability - strike_price * math.exp(-risk_free_rate * time_to_expiry) * exercise_probability
