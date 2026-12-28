@@ -84,3 +84,11 @@ for the selected trades. At 95%, Expected Shortfall averages the worst 5%
 of losses, taking only the required share of any tie at the cutoff. Both
 metrics use signed loss (negative P&L) and include entry costs. Changing the
 confidence level does not change the optimiser.
+
+Under **Optimal → Trading limits**, enable **Limit P&L standard deviation**
+to cap forecast risk at expiry. The limit defaults to 500 when enabled.
+Zero selects no trade. The original linear solution is kept if it fits.
+Otherwise Clarabel solves the same problem with a second-order cone constraint
+on standard deviation. The displayed multiplier measures the local value of
+one extra unit of variance. Multiply it by twice the standard deviation limit
+for the marginal value of increasing the limit by one currency unit.

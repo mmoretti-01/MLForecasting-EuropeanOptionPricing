@@ -9,7 +9,7 @@ from portfolio.forecasts import LognormalForecast
 from portfolio.fem import PayoffBasis
 from portfolio.fem.expectation import payoff_moments, payoff_variance
 from portfolio.fem.execution import entry_costs
-from portfolio.fem.optimisation import constrained_weights, optimal_weights
+from portfolio.fem.optimisation import optimal_weights, trading_solution
 from .fem_comparison import plot_comparison
 from .fem_plot import plot_experiment
 
@@ -40,7 +40,7 @@ def manual_weights(basis):
     return st.session_state.fem_manual
 
 
-def optimised_weights(basis, edge, unit_costs, premiums, fee, spread):
+def optimised_weights(basis, edge, unit_costs, premiums, fee, spread, mass_matrix):
     st.session_state.fem_initial = None
     methods = ("Trading limits", "L² norm")
     method = st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
@@ -58,9 +58,22 @@ def optimised_weights(basis, edge, unit_costs, premiums, fee, spread):
             st.session_state.fem_budget = budget
         st.session_state.fem_quantity = quantity
         st.session_state.fem_loss = loss
-        weights = constrained_weights(basis, edge, unit_costs, quantity, loss, premiums=premiums, max_purchase=budget, fee=fee, spread=spread)
+        limit_risk = st.checkbox("Limit P&L standard deviation", value=st.session_state.get("fem_limit_risk", False), key="fem_risk_input")
+        st.session_state.fem_limit_risk = limit_risk
+        max_std = None
+        if limit_risk:
+            max_std = st.number_input("Max P&L standard deviation at expiry", min_value=0.0, value=st.session_state.get("fem_std", 500.0),
+                                      step=50.0, key="fem_std_input", help="In the same currency as profit. Zero selects no trade.")
+            st.session_state.fem_std = max_std
+
+        def solve(cap, fee_per_call, full_spread):
+            return trading_solution(basis, edge, unit_costs, quantity, loss, premiums, budget, fee_per_call, full_spread, cap, mass_matrix)
+
+        weights, multiplier = solve(max_std, fee, spread)
+        if limit_risk and multiplier is not None:
+            st.caption(f"Variance multiplier λ = {multiplier:.6g}. One extra dollar of standard deviation is worth about ${2 * max_std * multiplier:.3f} in expected profit near this limit.")
         if fee or spread:
-            baseline = constrained_weights(basis, edge, unit_costs, quantity, loss, premiums=premiums, max_purchase=budget)
+            baseline, _ = solve(max_std, 0, 0)
             st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline @ edge:,.2f}.")
         if np.allclose(weights, 0):
             st.info("No trade is optimal under these assumptions and limits.")
@@ -146,7 +159,7 @@ def render_fem_page():
             weights = manual_weights(basis)
         else:
             try:
-                weights = optimised_weights(basis, edge, unit_costs, premiums, fee, spread)
+                weights = optimised_weights(basis, edge, unit_costs, premiums, fee, spread, mass_matrix)
             except ValueError as error:
                 st.error(f"Could not optimise the portfolio. {error}")
                 return
