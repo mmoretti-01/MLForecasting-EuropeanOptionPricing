@@ -7,6 +7,7 @@ from scipy.stats import lognorm
 
 from options.black_scholes import call_price
 from portfolio.fem import PayoffBasis, expected_payoffs
+from portfolio.fem.execution import entry_costs
 from portfolio.fem.optimisation import constrained_weights, optimal_weights
 from .fem_comparison import plot_comparison
 from .fem_plot import plot_experiment
@@ -91,24 +92,20 @@ def optimised_weights(basis, edge, unit_costs, premiums, fee, spread):
     return weights
 
 
-def show_metrics(basis, weights, payoff, premiums, fee, half_spread):
+def show_metrics(basis, weights, payoff, costs):
     heights = np.r_[0, weights, 0]
-    quantities = basis.B @ weights
-    purchases = (premiums + half_spread + fee) @ np.maximum(quantities, 0)
-    proceeds = (premiums - half_spread - fee) @ np.maximum(-quantities, 0)
-    cost = purchases - proceeds
+    cost = costs.net
     left, right = st.columns(2)
     left.metric("Expected profit", f"{payoff - cost:,.2f}", help="Forecast average of your P&L across all expiration prices.")
     right.metric("Net entry cost", f"{cost:,.2f}", help="A negative cost means you receive a credit.")
-    left.metric("Gross purchase cost", f"{purchases:,.2f}", help="Ask prices plus buying fees.")
-    right.metric("Sale proceeds", f"{proceeds:,.2f}", help="Bid prices less selling fees.")
-    left.metric("Entry fees", f"{fee * np.abs(quantities).sum():,.2f}")
-    right.metric("Spread cost", f"{half_spread @ np.abs(quantities):,.2f}")
-    left.metric("Maximum profit", f"{max(0, heights.max() - cost):,.2f}", help="Best P&L at a single expiration price.")
+    left.metric("Gross purchase cost", f"{costs.purchases:,.2f}", help="Ask prices plus buying fees.")
+    right.metric("Sale proceeds", f"{costs.proceeds:,.2f}", help="Bid prices less selling fees.")
+    left.metric("Entry fees", f"{costs.fees:,.2f}")
+    right.metric("Spread cost", f"{costs.spread_cost:,.2f}")
+    left.metric("Maximum profit", f"{heights.max() - cost:,.2f}", help="Best P&L at expiry. A negative value means every outcome loses money.")
     right.metric("Maximum loss", f"{max(0, cost - heights.min()):,.2f}")
     left.metric("Expected payoff", f"{payoff:,.2f}")
     right.metric("L² norm", f"{basis.norm(weights):,.2f}")
-    return cost
 
 
 def render_fem_page():
@@ -165,9 +162,19 @@ def render_fem_page():
                 st.error(f"Could not optimise the portfolio. {error}")
                 return
 
+    costs = entry_costs(basis.B @ weights, premiums, fee, spread)
     with results:
         st.markdown(f"**{mode} portfolio**")
-        cost = show_metrics(basis, weights, weights @ g, premiums, fee, half_spread)
+        show_metrics(basis, weights, weights @ g, costs)
+
+    distribution = price_distribution(mean, forecast_vol, years)
+    profile = basis.profit_profile(weights, costs.net)
+    profit, loss, even = profile.outcome_probabilities(distribution)
+    st.markdown("**Forecast probabilities at expiry**")
+    left, middle, right = st.columns(3)
+    left.metric("Profit", f"{profit:.2%}")
+    middle.metric("Loss", f"{loss:.2%}")
+    right.metric("Break-even", f"{even:.2%}", help="Only flat zero-profit intervals have positive probability under a continuous forecast.")
 
     with st.expander("Replicating calls and unit hats"):
         st.caption("Positive quantities buy calls. Negative quantities sell them. Quotes exclude fees. Hat costs and edges use midpoints before trading costs.")
@@ -176,10 +183,9 @@ def render_fem_page():
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    distribution = price_distribution(mean, forecast_vol, years)
     market = price_distribution(spot, market_vol, years)
     analysis, comparison = st.tabs(["Portfolio P&L", "Densities & payoff shape"])
     with analysis:
-        plot_experiment(basis, weights, distribution, cost, edge)
+        plot_experiment(basis, weights, distribution, costs.net, edge)
     with comparison:
         plot_comparison(basis, weights, mode, distribution, market, edge)

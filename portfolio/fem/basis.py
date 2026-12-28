@@ -6,6 +6,8 @@ from functools import cached_property
 import numpy as np
 from scipy.sparse import diags
 
+from ..risk import ProfitProfile
+
 
 @dataclass(frozen=True)
 class PayoffBasis:
@@ -51,3 +53,9 @@ class PayoffBasis:
     def payoff(self, spot, weights):
         """Interpolate signed payoff heights with zero at and beyond both boundaries."""
         return np.interp(spot, self.strikes, [0, *weights, 0])
+
+    def profit_profile(self, weights, cost):
+        """Gross payoff vanishes on both tails, leaving only the net entry cost."""
+        spots = np.r_[0, self.strikes]
+        profits = np.r_[0, 0, weights, 0] - cost
+        return ProfitProfile(spots, profits)

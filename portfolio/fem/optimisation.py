@@ -5,6 +5,8 @@ from scipy.optimize import linprog
 from scipy.sparse import eye, hstack
 from scipy.sparse.linalg import spsolve
 
+from .execution import execution_charge
+
 
 def optimal_weights(basis, e, R):
     """Maximise expected profit for unit hat profits e and an L² norm limit R."""
@@ -35,7 +37,7 @@ def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premium
 
     # Both sides pay the fee and half the spread relative to midpoint.
     mid = np.zeros(n) if premiums is None else np.asarray(premiums)
-    charge = fee + mid * spread / 2
+    charge = execution_charge(mid, fee, spread)
     objective = np.r_[-np.asarray(edge), charge, charge]
     cost = np.r_[unit_costs, charge, charge]
 

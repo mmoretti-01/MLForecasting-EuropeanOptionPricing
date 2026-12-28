@@ -3,6 +3,8 @@
 import numpy as np
 from scipy.integrate import quad
 
+from .execution import entry_costs
+
 
 def expected_payoffs(basis, distribution, points=()):
     """Compute one expected unit payoff per interior strike."""
@@ -18,6 +20,7 @@ def expected_payoffs(basis, distribution, points=()):
     return np.array([expectation(centre) for centre in basis.centres])
 
 
-def expected_profit(basis, weights, premiums, g):
-    """Reuse the expected unit payoffs g and deduct the entry cost once."""
-    return weights @ (g - basis.B.T @ premiums)
+def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
+    """Expected payoff less net entry cost. Use spread=0.02 for a 2% full spread."""
+    costs = entry_costs(basis.B @ weights, premiums, fee, spread)
+    return weights @ g - costs.net
