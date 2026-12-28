@@ -55,3 +55,32 @@ the active mode. In **Optimal**, open **Densities & payoff shape** to
 overlay the manual payoff. **Match market assumptions** sets the forecast
 mean to spot and uses the market volatility. All shapes then have zero
 expected profit before trading costs.
+
+### Forecast moments in the FEM playground
+
+The lognormal forecast computes the first two payoff moments analytically.
+P&L standard deviation uses the same forecast as expected profit. Fixed entry
+costs shift the mean and leave standard deviation unchanged for fixed weights.
+
+To use another continuous forecast in Python, wrap its density in
+`NumericalForecast` or implement `interval_moments(strikes)`. Return three
+arrays with the integrals of 1, s and s² against the forecast on each
+adjacent strike interval. Include the interval probability in each integral.
+The plots and outcome probabilities also use `distribution.pdf`, `cdf` and `ppf`.
+
+```python
+from scipy.stats import uniform
+from portfolio.forecasts import NumericalForecast
+from portfolio.fem import PayoffBasis, payoff_moments
+
+basis = PayoffBasis(80, 100, 4)
+forecast = NumericalForecast(uniform(loc=75, scale=30))
+g, mass_matrix = payoff_moments(basis, forecast)
+```
+
+**Forecast risk at expiry** shows the probabilities of profit, loss and
+break-even. Adjust confidence to inspect Value at Risk and Expected Shortfall
+for the selected trades. At 95%, Expected Shortfall averages the worst 5%
+of losses, taking only the required share of any tie at the cutoff. Both
+metrics use signed loss (negative P&L) and include entry costs. Changing the
+confidence level does not change the optimiser.

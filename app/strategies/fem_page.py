@@ -3,27 +3,15 @@
 import numpy as np
 import pandas as pd
 import streamlit as st
-from scipy.stats import lognorm
 
 from options.black_scholes import call_price
-from portfolio.fem import PayoffBasis, expected_payoffs
+from portfolio.forecasts import LognormalForecast
+from portfolio.fem import PayoffBasis
+from portfolio.fem.expectation import payoff_moments, payoff_variance
 from portfolio.fem.execution import entry_costs
 from portfolio.fem.optimisation import constrained_weights, optimal_weights
 from .fem_comparison import plot_comparison
 from .fem_plot import plot_experiment
-
-
-def price_distribution(mean, volatility, years):
-    sigma = volatility * np.sqrt(years)
-    return lognorm(s=sigma, scale=mean * np.exp(-sigma**2 / 2))
-
-
-@st.cache_data(show_spinner=False, max_entries=32)
-def forecast_payoffs(basis, mean, volatility, years):
-    distribution = price_distribution(mean, volatility, years)
-    # A narrow forecast can sit entirely between the integrator's sample points.
-    points = distribution.ppf([1e-12, 0.5, 1 - 1e-12])
-    return expected_payoffs(basis, distribution, points)
 
 
 def reset_weights(basis, zero=False):
@@ -140,7 +128,8 @@ def render_fem_page():
 
     premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
     half_spread = premiums * spread / 2
-    g = forecast_payoffs(basis, mean, forecast_vol, years)
+    forecast = LognormalForecast(mean, forecast_vol, years)
+    g, mass_matrix = payoff_moments(basis, forecast)
     unit_costs = basis.B.T @ premiums
     # Identical densities have zero edge. Do not optimise quadrature noise.
     if mean == spot and forecast_vol == market_vol:
@@ -167,14 +156,23 @@ def render_fem_page():
         st.markdown(f"**{mode} portfolio**")
         show_metrics(basis, weights, weights @ g, costs)
 
-    distribution = price_distribution(mean, forecast_vol, years)
+    distribution = forecast.distribution
     profile = basis.profit_profile(weights, costs.net)
     profit, loss, even = profile.outcome_probabilities(distribution)
-    st.markdown("**Forecast probabilities at expiry**")
-    left, middle, right = st.columns(3)
+    variance = payoff_variance(weights, g, mass_matrix)
+    st.markdown("**Forecast risk at expiry**")
+    left, middle, right, risk = st.columns(4)
+    risk.metric("P&L standard deviation", f"{np.sqrt(variance):,.2f}", help="Standard deviation under your price forecast. Fixed entry costs shift the mean only.")
     left.metric("Profit", f"{profit:.2%}")
     middle.metric("Loss", f"{loss:.2%}")
     right.metric("Break-even", f"{even:.2%}", help="Only flat zero-profit intervals have positive probability under a continuous forecast.")
+
+    level, cutoff, shortfall = st.columns(3)
+    confidence = level.slider("Confidence (%)", 50, 99, 95)
+    var, es = profile.tail_risk(forecast, confidence / 100)
+    cutoff.metric(f"Value at Risk ({confidence}%)", f"{var:,.2f}", help="Loss exceeds this amount with at most the remaining tail probability.")
+    shortfall.metric("Expected Shortfall", f"{es:,.2f}", help=f"Average loss in the worst {100 - confidence}% of outcomes, including ties at the cutoff.")
+    st.caption("Losses are positive here. A negative value represents a gain. Changing confidence leaves your trades unchanged.")
 
     with st.expander("Replicating calls and unit hats"):
         st.caption("Positive quantities buy calls. Negative quantities sell them. Quotes exclude fees. Hat costs and edges use midpoints before trading costs.")
@@ -183,7 +181,7 @@ def render_fem_page():
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    market = price_distribution(spot, market_vol, years)
+    market = LognormalForecast(spot, market_vol, years).distribution
     analysis, comparison = st.tabs(["Portfolio P&L", "Densities & payoff shape"])
     with analysis:
         plot_experiment(basis, weights, distribution, costs.net, edge)

@@ -1,23 +1,42 @@
 """Expected payoffs and profit at expiration under a continuous price distribution."""
 
 import numpy as np
-from scipy.integrate import quad
+from scipy.sparse import diags
 
+from ..forecasts import NumericalForecast
 from .execution import entry_costs
 
 
+def payoff_moments(basis, forecast):
+    """Assemble expected hat payoffs and the probability-weighted mass matrix."""
+    strikes = basis.strikes
+    a, b = strikes[:-1], strikes[1:]
+    h = b - a
+    mass, first, second = forecast.interval_moments(strikes)
+
+    # On [a, b] the two hats are 1-t and t, with t = (s-a)/h.
+    right = (first - a * mass) / h
+    left = mass - right
+    cross = ((a + b) * first - second - a * b * mass) / h**2
+
+    # Each interior node receives contributions from both adjacent intervals.
+    g = right[:-1] + left[1:]
+    diagonal = (right - cross)[:-1] + (left - cross)[1:]
+    off = cross[1:-1]
+    matrix = diags([off, diagonal, off], [-1, 0, 1], format="csr")
+    return g, matrix
+
+
+def payoff_variance(weights, g, mass_matrix):
+    """Fixed entry costs cancel from variance. Ignore tiny negative rounding errors."""
+    second_moment = weights @ (mass_matrix @ weights)
+    return max(0.0, second_moment - (weights @ g)**2)
+
+
 def expected_payoffs(basis, distribution, points=()):
-    """Compute one expected unit payoff per interior strike."""
-    def expectation(centre):
-        def integrand(spot):
-            return basis.hat(spot, centre) * distribution.pdf(spot)
-
-        # Each hat is zero outside its neighbours and changes slope at its centre.
-        low, high = centre - basis.h, centre + basis.h
-        splits = [centre] + [s for s in points if low < s < high]
-        return quad(integrand, low, high, points=splits)[0]
-
-    return np.array([expectation(centre) for centre in basis.centres])
+    """Accept an interval-moment forecast or an ordinary continuous distribution."""
+    forecast = distribution if hasattr(distribution, "interval_moments") else NumericalForecast(distribution, points)
+    return payoff_moments(basis, forecast)[0]
 
 
 def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
