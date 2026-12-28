@@ -9,6 +9,8 @@ from scipy.stats import lognorm
 class LognormalForecast:
     def __init__(self, mean, volatility, years):
         self.mean = mean
+        self.volatility = volatility
+        self.years = years
         self.sigma = volatility * np.sqrt(years)
         self.scale = mean * np.exp(-self.sigma**2 / 2)
         self.distribution = lognorm(s=self.sigma, scale=self.scale)
