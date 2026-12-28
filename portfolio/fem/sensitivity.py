@@ -15,12 +15,12 @@ class ProfitSensitivities:
     hessian: np.ndarray
 
     def first_order_change(self, delta_mean, delta_volatility):
-        delta = np.array([delta_mean, delta_volatility])
-        return self.gradient @ delta
+        return self.gradient[0] * delta_mean + self.gradient[1] * delta_volatility
 
     def second_order_change(self, delta_mean, delta_volatility):
-        delta = np.array([delta_mean, delta_volatility])
-        return self.gradient @ delta + 0.5 * delta @ self.hessian @ delta
+        linear = self.first_order_change(delta_mean, delta_volatility)
+        curvature = self.hessian[0, 0] * delta_mean**2 + self.hessian[1, 1] * delta_volatility**2
+        return linear + 0.5 * curvature + self.hessian[0, 1] * delta_mean * delta_volatility
 
 
 def profit_sensitivities(basis, forecast: LognormalForecast, weights) -> ProfitSensitivities:

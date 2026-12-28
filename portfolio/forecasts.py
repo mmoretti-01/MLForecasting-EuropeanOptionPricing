@@ -21,7 +21,7 @@ class LognormalForecast:
             z = np.log(np.maximum(strikes, 0) / self.scale) / self.sigma
 
         def probability(shift):
-            lower, upper = z[:-1] - shift, z[1:] - shift
+            lower, upper = z[..., :-1] - shift, z[..., 1:] - shift
             # In the upper tail subtract survival probabilities to avoid rounding both CDFs to one.
             return np.where(lower > 0, ndtr(-lower) - ndtr(-upper), ndtr(upper) - ndtr(lower))
 

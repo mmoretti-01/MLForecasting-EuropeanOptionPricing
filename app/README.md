@@ -111,3 +111,13 @@ when inside that range. The slider previews a payoff without changing
 your trades. In Manual and L² modes the frontier uses the last saved
 trading limits or their defaults. Portfolios outside those limits are
 labelled separately. The curve is computed on opening the tab and cached.
+
+Open **Scenario analysis** to vary the forecast mean and annual volatility
+while holding the positions, expiry and entry costs fixed. Enter absolute
+bounds. The axes show changes from the original forecast in price units
+and percentage points. Hover for absolute values. Choose exact expected
+profit, a Taylor approximation, absolute approximation error or P&L
+standard deviation. The black break-even curve and dashed blue risk
+limit use exact grid values wherever the levels cross the grid. The risk
+limit applies in Optimal mode with Trading limits enabled. Grid area
+does not measure the probability of a forecast error.

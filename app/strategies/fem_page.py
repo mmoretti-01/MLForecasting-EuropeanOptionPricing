@@ -10,6 +10,7 @@ from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLim
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
 from .fem_plot import plot_experiment
+from .fem_scenarios import plot_scenarios
 
 
 def reset_weights(basis, zero=False):
@@ -194,14 +195,18 @@ def render_fem_page():
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         st.dataframe(calls, hide_index=True, width="stretch")
 
-    analysis, comparison, frontier = st.tabs(["Portfolio P&L", "Densities & payoff shape", "Efficient frontier"], key="fem_tabs", on_change="rerun")
+    analysis, frontier, scenarios, comparison = st.tabs(["Portfolio P&L", "Efficient frontier", "Scenario analysis", "Densities & payoff shape"], key="fem_tabs", on_change="rerun")
     if analysis.open:
         with analysis:
             plot_experiment(basis, result.weights, distribution, result.costs.net, edge)
+    if frontier.open:
+        with frontier:
+            plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)
+    if scenarios.open:
+        with scenarios:
+            max_std = st.session_state.fem_limits.max_std if mode == "Optimal" and st.session_state.fem_method == 0 else None
+            plot_scenarios(basis, result, forecast, spot, market_vol, max_std)
     if comparison.open:
         with comparison:
             pricing_distribution = LognormalForecast(spot, market_vol, years).distribution
             plot_comparison(basis, result.weights, mode, distribution, pricing_distribution, edge)
-    if frontier.open:
-        with frontier:
-            plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)

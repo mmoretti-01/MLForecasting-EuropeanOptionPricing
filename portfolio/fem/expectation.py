@@ -9,8 +9,8 @@ from ..forecasts import NumericalForecast
 from .execution import entry_costs
 
 
-def payoff_moments(basis, forecast):
-    """Assemble expected hat payoffs and the probability-weighted mass matrix."""
+def hat_moments(basis, forecast):
+    """Integrate the two hats and their product on each interval."""
     strikes = basis.strikes
     a, b = strikes[:-1], strikes[1:]
     h = b - a
@@ -21,6 +21,12 @@ def payoff_moments(basis, forecast):
     left = mass - right
     cross = ((a + b) * first - second - a * b * mass) / h**2
 
+    return left, right, cross
+
+
+def payoff_moments(basis, forecast):
+    """Assemble expected hat payoffs and the probability-weighted mass matrix."""
+    left, right, cross = hat_moments(basis, forecast)
     # Each interior node receives contributions from both adjacent intervals.
     g = right[:-1] + left[1:]
     diagonal = (right - cross)[:-1] + (left - cross)[1:]
