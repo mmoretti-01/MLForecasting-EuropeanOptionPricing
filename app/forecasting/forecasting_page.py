@@ -13,7 +13,10 @@ from ml.evaluation.volatility_comparison import compare_volatility_horizons
 
 from heston_page import render_heston_forecasts
 from common import scaled_progress
+from forecasting.configs import choose_config, save_controls
 from forecasting.controls import forecast_controls
+from forecasting.origin import evaluation_controls, forecast_origin
+from data.time_utils import interval_to_minutes
 from forecasting.results import render_ml_results, render_volatility_comparison
 from forecasting.storage import save_forecast
 
@@ -27,7 +30,23 @@ def render_forecasting_page(market, tickers, archive_info):
         task = st.selectbox("Prediction target", tasks, format_func=lambda value: labels.get(value, value.title()))
     if task == "heston":
         return render_heston_forecasts(target_ticker, archive_info)
-    forecast, validation, models, horizons, ready, origin = forecast_controls(market, target_ticker, task, archive_info)
+    reusable = task in ("return", "volatility")
+    interval = archive_info["interval"]
+    config = choose_config(target_ticker, task, interval) if reusable else None
+    if config:
+        minutes = interval_to_minutes(interval)
+        with st.sidebar.expander("Data range", expanded=True):
+            origin, horizon = forecast_origin(target_ticker, archive_info, minutes)
+        with st.sidebar.expander("Walk-forward evaluation", expanded=True):
+            validation, ready = evaluation_controls(origin, archive_info, horizon, minutes, config.window,
+                                                    config.har_windows_days, task, config.validation)
+        forecast, models, horizons = config.settings(horizon), config.models, {}
+    else:
+        forecast, validation, models, horizons, ready, origin = forecast_controls(market, target_ticker, task, archive_info)
+        if reusable and models.names and forecast.features:
+            save_controls(forecast, interval, validation, models)
+    if "config_saved" in st.session_state:
+        st.success(f"Saved {st.session_state.pop('config_saved')}. Select it under Forecast configuration in the sidebar.")
     comparison_signature = (forecast, validation, models, archive_info["interval"], archive_info["end"], archive_info["rows"], tuple(horizons.items()))
     if st.button("Run ML analysis", type="primary", disabled=not ready):
         data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE

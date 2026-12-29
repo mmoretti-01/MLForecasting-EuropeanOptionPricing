@@ -56,7 +56,7 @@ def forecast_origin(ticker, archive, minutes):
     return origin, int(horizon)
 
 
-def evaluation_controls(origin, archive, horizon, minutes, lookback, har_days, task):
+def evaluation_controls(origin, archive, horizon, minutes, lookback, har_days, task, saved=None):
     start = pd.Timestamp(archive["start"])
     duration = timedelta(minutes=minutes * horizon)
     warmup = max(timedelta(minutes=minutes * lookback), timedelta(days=max(har_days, default=0)))
@@ -64,15 +64,25 @@ def evaluation_controls(origin, archive, horizon, minutes, lookback, har_days, t
         warmup = max(warmup, duration)
     available = (origin - start - warmup).days
     minimum = duration.days + 1
-    mode = st.radio("Training window", ("Expanding", "Rolling"), horizontal=True)
-    folds = st.number_input("Validation folds", min_value=1, max_value=10, value=2 if available >= 30 else 1)
-    default = max(minimum, min(14, available // 6))
-    test = st.number_input("Days per validation fold", min_value=minimum, value=default)
-    final = st.number_input("Final test period (days)", min_value=minimum, value=default)
-    first = origin - timedelta(days=folds * test + final)
-    maximum = available - folds * test - final
-    training = st.number_input("Initial training history (days)", min_value=minimum, value=max(minimum, min(180, maximum)))
-    validation = ValidationSettings(test, folds, final, training, mode.lower())
+    if saved:
+        validation = saved
+        st.caption(f"{saved.mode.title()} · {saved.training_days} training days · {saved.validation_folds} folds of "
+                   f"{saved.test_days} days · {saved.final_test_days} final test days")
+        if min(saved.training_days, saved.test_days, saved.final_test_days) < minimum:
+            st.warning(f"This horizon needs at least {minimum} days per window. Choose a shorter horizon or another configuration.")
+            return validation, False
+    else:
+        mode = st.radio("Training window", ("Expanding", "Rolling"), horizontal=True)
+        folds = st.number_input("Validation folds", min_value=1, max_value=10, value=2 if available >= 30 else 1)
+        default = max(minimum, min(14, available // 6))
+        test = st.number_input("Days per validation fold", min_value=minimum, value=default)
+        final = st.number_input("Final test period (days)", min_value=minimum, value=default)
+        maximum = available - folds * test - final
+        training = st.number_input("Initial training history (days)", min_value=minimum, value=max(minimum, min(180, maximum)))
+        validation = ValidationSettings(test, folds, final, training, mode.lower())
+    training = validation.training_days
+    first = origin - timedelta(days=validation.evaluation_days)
+    maximum = available - validation.evaluation_days
     st.caption(f"First training window starts {first - timedelta(days=training):%Y-%m-%d %H:%M} UTC. "
                "Fit once per fold and refit at the forecast origin. Only completed outcomes enter training.")
     if training > maximum:

@@ -217,3 +217,17 @@ The terminal mean uses entry spot times (1 + predicted simple return).
 The annual volatility input is predicted period realised volatility
 divided by the square root of the horizon in years. This approximates
 the terminal distribution with a lognormal model.
+
+### Reusable forecast configurations
+
+In Forecasting, choose Return or Volatility and **Custom settings**.
+Open **Save forecast configuration**, enter a name and choose the model
+to use for a strategy. All comparison models and walk-forward settings
+are retained. The local file `data/local/forecast_configs.json` contains
+settings only.
+
+Select a saved configuration in the sidebar for the same ticker, target
+and bar interval. Choose a new origin and horizon, then run the analysis.
+If the saved windows are too short for the horizon, choose a shorter
+horizon or create a new configuration. The FEM Playground still consumes
+completed forecasts from the current session.
