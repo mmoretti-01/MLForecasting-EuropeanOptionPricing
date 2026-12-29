@@ -1,4 +1,4 @@
-"""Use matching predictions at the selected origin as inputs to a single terminal distribution."""
+"""Choose the two inputs to the terminal distribution independently."""
 
 from dataclasses import dataclass
 
@@ -11,67 +11,88 @@ from portfolio.forecasts import LognormalForecast
 
 
 @dataclass
-class SavedInputs:
-    spot: float
-    years: float
+class ForecastChoice:
+    price_source: str
+    vol_source: str
+    spot: float | None = None
+    years: float | None = None
     simple_return: float | None = None
     period_volatility: float | None = None
 
 
-def saved_inputs(ticker=None, entry=None, expiry=None):
-    """Only combine forecasts for the same instrument, origin and expiry."""
-    st.sidebar.subheader("Saved forecasts")
-    selected = None
-    values = {}
-    for task in ("return", "volatility"):
+def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=True, iv_available=True):
+    st.sidebar.subheader("Forecast")
+    prices = (["Market forward"] if forward_available else []) + ["Manual", "Saved forecast"]
+    vols = ["Manual", "Saved forecast"] + (["Market implied"] if iv_available else [])
+    price_source = st.sidebar.selectbox("Expected terminal price", prices)
+    vol_source = st.sidebar.selectbox("Volatility source", vols)
+    choice = ForecastChoice(price_source, vol_source)
+    selected = (ticker, entry, expiry) if ticker else None
+
+    for task, source in (("return", price_source), ("volatility", vol_source)):
+        if source != "Saved forecast":
+            continue
         run = load_forecast(task)
         if run is None or run.latest_forecast is None:
-            st.sidebar.caption(f"Run {task.title()} in Forecasting to save predictions for this session.")
-            continue
+            raise ValueError(f"Run {task.title()} in Forecasting first or choose another {task} source.")
         forecast = run.latest_forecast
         key = (run.settings.ticker, forecast.timestamp, forecast.target_end)
-        if ticker and key != (ticker, entry, expiry):
-            st.sidebar.caption(f"Saved {task} · {key[0]} · {key[1]:%Y-%m-%d %H:%M} → {key[2]:%Y-%m-%d %H:%M} UTC. "
-                               "Choose the same ticker, observation and expiry as the chain.")
-            continue
-        model = st.sidebar.selectbox(f"{task.title()} model", ["Manual", *forecast.predictions])
-        if model == "Manual":
-            continue
         if selected and selected != key:
-            raise ValueError("Choose forecasts for the same ticker, origin and expiry, or set one input to Manual.")
+            raise ValueError(f"Saved {task} covers {key[0]} from {key[1]:%Y-%m-%d %H:%M} to {key[2]:%Y-%m-%d %H:%M} UTC. "
+                             "Match the ticker, observation and expiry or change the forecast source.")
         selected = key
-        spot = forecast.spot_price
-        values[task] = float(forecast.predictions[model])
-        lower_bound = -1 if task == "return" else 0
-        if not np.isfinite(values[task]) or values[task] <= lower_bound:
+        model = st.sidebar.selectbox(f"{task.title()} model", list(forecast.predictions))
+        value = float(forecast.predictions[model])
+        if not np.isfinite(value) or value <= (-1 if task == "return" else 0):
             raise ValueError(f"Invalid {task} for a lognormal distribution. Choose another model.")
+        choice.spot = forecast.spot_price
+        choice.years = (forecast.target_end - forecast.timestamp) / pd.Timedelta(days=365)
+        if task == "return":
+            choice.simple_return = value
+        else:
+            choice.period_volatility = value
 
-    if selected is None:
-        return None
-    ticker, entry, expiry = selected
-    st.sidebar.caption(f"{ticker} · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC")
-    years = (expiry - entry) / pd.Timedelta(days=365)
-    return SavedInputs(spot, years, values.get("return"), values.get("volatility"))
+    if choice.spot is not None and not ticker:
+        ticker, entry, expiry = selected
+        st.sidebar.caption(f"{ticker} · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC")
+    return choice
 
 
-def price_forecast(spot, years, market_vol, saved):
-    st.sidebar.subheader("My lognormal forecast")
-    if saved is None and market_vol is not None and st.sidebar.checkbox("Match market assumptions"):
-        st.sidebar.caption("At matching forecasts, expected profit equals zero before costs. Any execution costs reduce it.")
-        return LognormalForecast(spot, market_vol, years)
-
-    if saved and saved.simple_return is not None:
-        mean = spot * (1 + saved.simple_return)
-        st.sidebar.metric("Expected price at expiration", f"{mean:,.2f}")
-        st.sidebar.caption(f"Predicted return {saved.simple_return:+.3%} applied to entry spot.")
+def price_forecast(choice, spot, years, forward, market_vol):
+    if choice.price_source == "Manual":
+        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=float(forward or spot))
+    elif choice.price_source == "Saved forecast":
+        mean = spot * (1 + choice.simple_return)
     else:
-        default = spot if saved or market_vol is None else 95000.0
-        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=float(default))
+        mean = forward
 
-    if saved and saved.period_volatility is not None:
-        volatility = saved.period_volatility / np.sqrt(years)
-        st.sidebar.metric("Annualised forecast volatility", f"{volatility:.2%}")
-        st.sidebar.caption(f"Predicted period volatility {saved.period_volatility:.3%}.")
-    else:
+    if choice.vol_source == "Manual":
         volatility = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
+    elif choice.vol_source == "Saved forecast":
+        volatility = choice.period_volatility / np.sqrt(years)
+    else:
+        volatility = market_vol
     return LognormalForecast(mean, volatility, years)
+
+
+def expiry_duration(days):
+    value, unit = (days, "day") if days >= 1 else (days * 24, "hour")
+    return f"{value:g} {unit}" + ("" if np.isclose(value, 1) else "s")
+
+
+def show_overview(spot, forward, market_vol, forecast):
+    price, reference, iv, term = st.columns(4)
+    price.metric("Spot price", f"${spot:,.2f}")
+    reference.metric("Market forward", f"${forward:,.2f}" if forward else "—")
+    iv.metric("ATM implied volatility", f"{market_vol:.2%}" if market_vol else "—")
+    term.metric("Time to expiry", expiry_duration(forecast.years * 365))
+
+    price_gap = f"{forecast.mean / forward - 1:+.2%}" if forward else "—"
+    vol_gap = f"{100 * (forecast.volatility - market_vol):+.2f} pp" if market_vol else "—"
+    rows = {
+        "At expiry": ["Expected price", "Annual volatility"],
+        "Market": [f"${forward:,.2f}" if forward else "—", f"{market_vol:.2%}" if market_vol else "—"],
+        "My forecast": [f"${forecast.mean:,.2f}", f"{forecast.volatility:.2%}"],
+        "Difference": [price_gap, vol_gap],
+    }
+    st.dataframe(rows, hide_index=True, width="stretch")

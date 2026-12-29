@@ -25,10 +25,18 @@ class OptionChain:
     def strikes(self):
         return self.quotes.strike_price.unique()
 
-    def forward_and_atm_iv(self):
-        """Estimate the expiry forward and interpolate mark IV at that strike."""
+    @property
+    def forward(self):
+        """Median positive underlying reference for this expiry."""
         prices = self.quotes.underlying_price
-        forward = prices[np.isfinite(prices) & (prices > 0)].median()
+        valid = prices[np.isfinite(prices) & (prices > 0)]
+        return float(valid.median()) if len(valid) else None
+
+    def forward_and_atm_iv(self):
+        """Interpolate mark IV only when the forward is bracketed."""
+        forward = self.forward
+        if forward is None:
+            return None
         iv = self.quotes.mark_iv
         valid = self.quotes[np.isfinite(iv) & (iv > 0)]
         smile = valid.groupby("strike_price").mark_iv.mean()

@@ -57,11 +57,12 @@ these costs. Unit hat edges and shape efficiency use midpoints.
   optimises before costs and limits gross payoff size only.
 
 Switching modes preserves your edits and limits. Changing the grid resets the
-manual weights. **Replicating calls and unit hats** shows the positions for
+manual weights. **Quotes, replication and unit hats** shows the positions for
 the active mode. In **Optimal**, open **Densities & payoff shape** to
-overlay the manual payoff. **Match market assumptions** sets the forecast
-mean to spot and uses the market volatility. All shapes then have zero
-expected profit before trading costs.
+overlay the manual payoff. In simulation, choosing **Market forward** and
+**Market implied** gives zero expected profit before trading costs.
+Historical portfolios use the individual bid and ask quotes even when
+the forecast matches the forward and ATM volatility.
 
 ### Forecast moments in the FEM playground
 
@@ -204,8 +205,9 @@ independently when kept out of model selection.
 ### Saved forecasts in the FEM Playground
 
 Run Return and/or Volatility in Forecasting. The session keeps the latest
-run of each task. Choose either model in the playground and leave any
-other input on Manual. The simulated market uses the selected forecast
+run of each task. Choose **Saved forecast** independently for price
+or volatility. For a volatility-only forecast, keep **Market forward**
+as the expected terminal price. The simulated market uses the selected forecast
 origin, its spot and the selected horizon. Combining two models requires
 matching tickers, origins and expiries. A historical
 chain requires matching BTCUSDT or ETHUSDT predictions at the exact
