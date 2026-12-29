@@ -4,6 +4,7 @@ import math
 
 import streamlit as st
 
+from forecasting.origin import evaluation_controls, forecast_origin
 from common import ML_FEATURES, slider_with_number
 from data.time_utils import bars_to_days, days_to_bars, interval_to_minutes
 from ml.settings import ForecastSettings, ModelSettings, ValidationSettings
@@ -27,6 +28,8 @@ def kou_controls(interval_minutes, window_days, horizon_days):
 def forecast_controls(market, target_ticker, task, archive_info):
     tickers = archive_info["tickers"]
     horizons = {}
+    origin = None
+    single = task in ("return", "direction", "volatility")
     interval = archive_info["interval"]
     interval_minutes = interval_to_minutes(interval)
     bars_per_day = days_to_bars(1, interval_minutes)
@@ -72,42 +75,37 @@ def forecast_controls(market, target_ticker, task, archive_info):
             horizon_days = slider_with_number("Parameter forecast horizon (days)", min_value=1, max_value=max(1, min(30, days // 3)), value=1, key="kou_horizon_days")
             horizon = horizon_days * bars_per_day
             kou_sample_bars = kou_controls(interval_minutes, kou_window_days, horizon_days)
+        elif single:
+            origin, horizon = forecast_origin(target_ticker, archive_info, interval_minutes)
         else:
-            if task == "volatility_comparison":
-                maximum_horizon = 7 * bars_per_day
-            else:
-                weekly_limit = task == "volatility" or (task == "return" and market == "Crypto")
-                maximum_horizon = 7 * bars_per_day if weekly_limit else 1440
-                horizon = slider_with_number("Prediction horizon (bars)", min_value=1, max_value=maximum_horizon, value=min(60, maximum_horizon), key="prediction_horizon")
-                horizon_days = max(1, math.ceil(horizon / bars_per_day))
-        if task in {"volatility", "volatility_comparison"}:
-            st.caption(f"Maximum: 7 days ({maximum_horizon:,} bars at {interval}). Current horizon: about {horizon / bars_per_day:.2f} days.")
-        minimum_block_days = horizon_days + 1 if task in {"volatility", "volatility_comparison", "kou_parameters"} else horizon_days
-        default_block_days = max(7, horizon_days + 7) if task in {"volatility", "volatility_comparison", "kou_parameters"} else (1 if market == "Stocks" else 7)
-        minimum_train_days = kou_window_days + horizon_days + 7 if task == "kou_parameters" else (3 if market == "Stocks" else 14)
-        minimum_train_days += max(har_windows_days, default=1) if har_windows_days else 0
-        if market == "Stocks":
-            st.caption(f"Walk-forward setup needs about {minimum_train_days + 2 * default_block_days + 14} history days for its current defaults.")
+            st.caption("Comparison horizons cover up to seven days.")
     volatility_window = 30
     if task != "kou_parameters":
         with st.sidebar.expander("Feature window", expanded=True):
             volatility_window = slider_with_number("Shared lookback (bars)", min_value=2, max_value=500, value=30, key="volatility_window")
             st.caption("Rolling features use completed candles. Relative features compare the latest candle with the previous window.")
     with st.sidebar.expander("Walk-forward evaluation", expanded=True):
-        maximum_test_days = max(minimum_block_days, min(90, days - minimum_train_days - minimum_block_days))
-        test_days = slider_with_number("Test period (days)", min_value=minimum_block_days, max_value=maximum_test_days, value=min(default_block_days, maximum_test_days), key="validation_test_days")
-        maximum_final_test_days = max(minimum_block_days, min(90, days - minimum_train_days - test_days))
-        final_test_days = slider_with_number("Final test period (days)", min_value=minimum_block_days, max_value=maximum_final_test_days, value=min(max(default_block_days, test_days), maximum_final_test_days), key="final_test_days")
-        maximum_validation_folds = (days - minimum_train_days - final_test_days) // test_days
-        validation_folds = slider_with_number("Validation folds", min_value=1, max_value=max(1, min(10, maximum_validation_folds)), value=min(1 if market == "Stocks" else 2, max(1, maximum_validation_folds)), key="validation_folds")
-        has_enough_history = maximum_validation_folds >= 1
-        if not has_enough_history:
-            st.warning(f"Choose shorter test periods or fetch more data; this setup needs at least {minimum_train_days} training days plus one validation and one final test period.")
+        if single:
+            validation, has_enough_history = evaluation_controls(origin, archive_info, horizon, interval_minutes, volatility_window, har_windows_days, task)
+        else:
+            minimum_block_days = horizon_days + 1
+            default_block_days = horizon_days + 7
+            minimum_train_days = kou_window_days + horizon_days + 7 if task == "kou_parameters" else 14 + max(har_windows_days)
+            maximum_test_days = max(minimum_block_days, min(90, days - minimum_train_days - minimum_block_days))
+            test_days = slider_with_number("Test period (days)", min_value=minimum_block_days, max_value=maximum_test_days, value=min(default_block_days, maximum_test_days), key="validation_test_days")
+            maximum_final_test_days = max(minimum_block_days, min(90, days - minimum_train_days - test_days))
+            final_test_days = slider_with_number("Final test period (days)", min_value=minimum_block_days, max_value=maximum_final_test_days, value=min(max(default_block_days, test_days), maximum_final_test_days), key="final_test_days")
+            maximum_validation_folds = (days - minimum_train_days - final_test_days) // test_days
+            validation_folds = slider_with_number("Validation folds", min_value=1, max_value=max(1, min(10, maximum_validation_folds)), value=min(1 if market == "Stocks" else 2, max(1, maximum_validation_folds)), key="validation_folds")
+            has_enough_history = maximum_validation_folds >= 1
+            if not has_enough_history:
+                st.warning(f"Choose shorter test periods or fetch more data; this setup needs at least {minimum_train_days} training days plus one validation and one final test period.")
+
+            validation = ValidationSettings(test_days, validation_folds, final_test_days)
 
     forecast = ForecastSettings(target_ticker, model_task, horizon, volatility_window, tuple(selected_features), tuple(har_windows_days), kou_window_days=kou_window_days, kou_sample_bars=kou_sample_bars)
-    validation = ValidationSettings(test_days, validation_folds, final_test_days)
     models = ModelSettings(model_names, tree_max_depth)
     ready = has_enough_history and model_names and (selected_features or task == "kou_parameters")
     if task == "volatility_comparison" and not horizons:
         ready = False
-    return forecast, validation, models, horizons, bool(ready)
+    return forecast, validation, models, horizons, bool(ready), origin

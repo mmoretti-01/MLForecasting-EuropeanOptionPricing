@@ -64,8 +64,7 @@ def score_variance_forecast(actual_variance, predicted_variance):
     return mae, qlike, predicted_volatility
 
 
-def train_volatility(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context, include_predictions=False):
-    actual_variance = test[target].to_numpy() ** 2
+def predict_variances(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context):
     forecasts = {
         "Persistence": np.maximum(test["past_realized_volatility"].to_numpy() ** 2, 1e-16),
         "EWMA": np.maximum(ewma_variance_forecast(test, horizon), 1e-16),
@@ -79,6 +78,12 @@ def train_volatility(train, test, features, target, model_names, tree_max_depth,
     for model_name, predictions in model_predictions.items():
         forecasts[model_name.replace("_", " ").title()] = np.maximum(np.exp(predictions), 1e-16)
 
+    return forecasts
+
+
+def train_volatility(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context, include_predictions=False):
+    forecasts = predict_variances(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context)
+    actual_variance = test[target].to_numpy() ** 2
     scores = {}
     predictions_by_model = {}
     for model_name, predicted_variance in forecasts.items():

@@ -48,10 +48,39 @@ def show_kou_boundaries(counts, windows):
         st.warning(f"Kou estimates reached fitting limits. Low errors may reflect these limits. {details}")
 
 
+def show_origin_forecast(task, forecast):
+    st.subheader("Forecast at selected origin")
+    st.caption(f"{forecast.timestamp:%Y-%m-%d %H:%M} → {forecast.target_end:%Y-%m-%d %H:%M} UTC · "
+               f"Spot {forecast.spot_price:,.4f} · refitted on completed outcomes")
+
+    def display(value):
+        if task == "direction":
+            return "Up" if value else "Flat or down"
+        return f"{value:.4%}"
+
+    rows = []
+    for model, prediction in forecast.predictions.items():
+        row = {"Model": model.replace("_", " ").title(), f"Predicted {task}": display(prediction)}
+        if task == "return":
+            row["Expected price"] = forecast.spot_price * (1 + prediction)
+        if forecast.actual is not None:
+            row["Realised"] = display(forecast.actual)
+            if task == "return":
+                row["Actual price"] = forecast.spot_price * (1 + forecast.actual)
+        rows.append(row)
+    st.dataframe(rows, hide_index=True, width="stretch")
+    if forecast.actual is None:
+        st.caption("No complete realised outcome is available for this horizon.")
+    if task == "volatility":
+        st.caption("Volatility covers the forecast period. Pricing and strategy annualise it.")
+
+
 def render_ml_results(results: WalkForwardResult):
     task = results.settings.task
     final_test = results.final_test
     final_scores = final_test.scores
+    if task != "kou_parameters" and results.latest_forecast:
+        show_origin_forecast(task, results.latest_forecast)
     if task == "kou_parameters":
         rows = []
         for name, value in final_scores.items():
@@ -107,20 +136,6 @@ def render_ml_results(results: WalkForwardResult):
     detail_columns[0].metric("Training rows", f"{final_test.training_rows:,}")
     detail_columns[1].metric("Test rows", f"{final_test.test_rows:,}")
 
-    if task == "volatility":
-        last_forecast = final_test.last_forecast
-        st.subheader("Last final-holdout volatility forecast")
-        forecast_columns = st.columns(len(last_forecast.predictions) + 1)
-        for column, (model_name, prediction) in zip(forecast_columns, last_forecast.predictions.items()):
-            with column:
-                st.metric(f"{model_name.replace('_', ' ').title()} · forecast", format_metric(task, prediction))
-        with forecast_columns[-1]:
-            st.metric("Realized volatility", format_metric(task, last_forecast.actual))
-        st.caption(
-            f"Forecast origin: {last_forecast.timestamp:%Y-%m-%d %H:%M} UTC · "
-            f"Outcome ends: {last_forecast.target_end:%Y-%m-%d %H:%M} UTC · "
-            f"Spot price at origin: {last_forecast.spot_price:.4f}"
-        )
     if task == "kou_parameters":
         forecast = final_test.last_forecast
         forecast_rows = []

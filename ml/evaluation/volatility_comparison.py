@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from ml.prepare_data import prepare_features
-from ml.train_models import train_models
+from ml.forecaster import Forecaster
 
 
 def compare_volatility_horizons(horizons, market, forecast, validation, models, progress_callback=None):
@@ -15,5 +15,6 @@ def compare_volatility_horizons(horizons, market, forecast, validation, models, 
                 progress_callback((position + fraction) / len(horizons), f"{label}: {message}")
 
         current = replace(forecast, horizon=horizon)
-        results[label] = train_models(market, current, validation, models, progress_callback=report_progress, shared_features=shared_features)
+        forecaster = Forecaster(market, current, models, shared_features)
+        results[label] = forecaster.evaluate(validation=validation, progress_callback=report_progress)
     return results

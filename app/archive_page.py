@@ -6,7 +6,7 @@ from io import StringIO
 import streamlit as st
 
 from option_archive import render_option_archive
-from common import CRYPTO_TICKERS, STOCK_TICKERS, read_archive_info, scaled_progress
+from common import CRYPTO_TICKERS, STOCK_TICKERS, history_limit, read_archive_info, scaled_progress
 from data.archive.settings import save_archive_settings, settings_for
 from data.providers.binance import DATA_FILE as CRYPTO_DATA_FILE, update_crypto_price_array
 from data.providers.yahoo import DATA_FILE as STOCK_DATA_FILE, update_price_array
@@ -35,15 +35,13 @@ def render_archive_page():
     tickers = st.multiselect("Tickers to archive", available_tickers, default=selected_defaults, key=f"archive_tickers_{market}")
     interval_options = ("1m", "5m", "15m", "30m", "1h", "1d")
     interval = st.selectbox("Bar interval", interval_options, index=interval_options.index(defaults["interval"]) if defaults["interval"] in interval_options else 0, key=f"archive_interval_{market}")
+    max_days = history_limit(market, interval)
+    saved_days = int(defaults["days"])
+    value = min(saved_days, max_days) if max_days else saved_days
+    days = st.number_input("History to keep (days)", min_value=1, max_value=max_days, value=value, step=1,
+                           key=f"archive_days_{market}_{interval}")
     if market == "Crypto":
-        max_days = 730
-    elif interval == "1m":
-        max_days = 7
-    elif interval in {"5m", "15m", "30m"}:
-        max_days = 60
-    else:
-        max_days = 730
-    days = st.number_input("History to keep (days)", min_value=1, max_value=max_days, value=min(int(defaults["days"]), max_days), step=1, key=f"archive_days_{market}_{interval}")
+        st.caption("Enter any number of days. Available history depends on when each pair started trading.")
     if market == "Stocks" and interval == "1m":
         st.caption("Yahoo Finance only makes about 7 days of one-minute history available.")
     st.caption(f"This archive will contain {len(tickers)} ticker(s), {interval} bars, and up to {days} days of history.")

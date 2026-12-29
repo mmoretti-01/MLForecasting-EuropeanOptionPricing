@@ -1,4 +1,4 @@
-"""Evaluate a task through chronological expanding-window folds."""
+"""Evaluate a task through chronological rolling or expanding folds."""
 
 import pandas as pd
 
@@ -6,12 +6,28 @@ from data.time_utils import bars_to_days, interval_to_minutes
 from ml.results import FinalTestResult, ValidationResult
 
 
-def evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=None):
+def training_data(dataset, cutoff, duration, validation, origin):
+    """Only outcomes completed by the fit time can be used as labels."""
+    if validation.mode not in ("rolling", "expanding") or (validation.mode == "rolling" and not validation.training_days):
+        raise ValueError("Choose expanding history or provide a rolling training length.")
+    times = dataset["timestamp"]
+    eligible = times + duration <= cutoff
+    if validation.training_days is not None:
+        first_fold = origin - pd.Timedelta(days=validation.evaluation_days)
+        anchor = cutoff if validation.mode == "rolling" else first_fold
+        eligible &= times >= anchor - pd.Timedelta(days=validation.training_days)
+    train = dataset[eligible]
+    if len(train) < 2:
+        raise ValueError(f"Too few completed examples at {cutoff}. Extend training history or shorten the horizon.")
+    return train
+
+
+def evaluate_walk_forward(dataset, train_task, features, target, horizon, interval, validation, progress_callback=None, origin=None):
     validation_folds = validation.validation_folds
     horizon_duration = pd.Timedelta(minutes=horizon * interval_to_minutes(interval))
     test_duration = pd.Timedelta(days=validation.test_days)
     final_duration = pd.Timedelta(days=validation.final_test_days)
-    final_end = dataset["timestamp"].iloc[-1] + horizon_duration
+    final_end = origin if origin is not None else dataset["timestamp"].iloc[-1] + horizon_duration
     final_start = final_end - final_duration
     validation_start = final_start - validation_folds * test_duration
     validation_results = []
@@ -19,8 +35,10 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
     for fold in range(validation_folds):
         test_start = validation_start + fold * test_duration
         test_end = test_start + test_duration
-        train = dataset[dataset["timestamp"] + horizon_duration <= test_start]
+        train = training_data(dataset, test_start, horizon_duration, validation, final_end)
         test = dataset[(dataset["timestamp"] >= test_start) & (dataset["timestamp"] + horizon_duration <= test_end)]
+        if test.empty:
+            raise ValueError(f"No complete forecast horizons in validation fold {fold + 1}. Extend the validation period.")
         scores = train_task(train, test, features, target)
         if progress_callback:
             progress_callback((fold + 1) / (validation_folds + 1), f"Completed validation fold {fold + 1} of {validation_folds}")
@@ -35,8 +53,10 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
         average_scores[name] = sum(result.scores[name] for result in validation_results) / len(validation_results)
         print(f"{name}: {average_scores[name]:.4f}")
 
-    train = dataset[dataset["timestamp"] + horizon_duration <= final_start]
+    train = training_data(dataset, final_start, horizon_duration, validation, final_end)
     test = dataset[(dataset["timestamp"] >= final_start) & (dataset["timestamp"] + horizon_duration <= final_end)]
+    if test.empty:
+        raise ValueError("No complete forecast horizons in the final test. Extend the test period.")
     final_result = train_task(train, test, features, target, include_predictions=True)
     if isinstance(final_result, tuple):
         final_scores, final_predictions = final_result

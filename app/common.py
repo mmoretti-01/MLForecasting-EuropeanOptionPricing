@@ -39,11 +39,13 @@ ML_FEATURES = (
 
 
 def history_limit(market, interval):
-    if market == "Stocks" and interval == "1m":
+    if market == "Crypto":
+        return None
+    if interval == "1m":
         return 7
-    if market == "Stocks" and interval in {"5m", "15m", "30m"}:
+    if interval in {"5m", "15m", "30m"}:
         return 60
-    return 365
+    return 730
 
 
 def read_archive_info(data_file, infer_interval=False):

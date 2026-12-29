@@ -27,7 +27,7 @@ def render_forecasting_page(market, tickers, archive_info):
         task = st.selectbox("Prediction target", tasks, format_func=lambda value: labels.get(value, value.title()))
     if task == "heston":
         return render_heston_forecasts(target_ticker, archive_info)
-    forecast, validation, models, horizons, ready = forecast_controls(market, target_ticker, task, archive_info)
+    forecast, validation, models, horizons, ready, origin = forecast_controls(market, target_ticker, task, archive_info)
     comparison_signature = (forecast, validation, models, archive_info["interval"], archive_info["end"], archive_info["rows"], tuple(horizons.items()))
     if st.button("Run ML analysis", type="primary", disabled=not ready):
         data_file = STOCK_DATA_FILE if market == "Stocks" else CRYPTO_DATA_FILE
@@ -41,7 +41,7 @@ def render_forecasting_page(market, tickers, archive_info):
                 if task == "volatility_comparison":
                     results = compare_volatility_horizons(horizons, data, forecast, validation, models, progress_callback=report_model_progress)
                 else:
-                    results = train_models(data, forecast, validation, models, progress_callback=report_model_progress)
+                    results = train_models(data, forecast, validation, models, progress_callback=report_model_progress, origin=origin)
             st.success("ML analysis complete")
             scaled_progress(progress_bar, status, 0, 1)(1, "Complete")
             if task == "volatility_comparison":

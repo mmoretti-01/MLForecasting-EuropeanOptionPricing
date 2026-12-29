@@ -1,4 +1,4 @@
-"""Use matching holdout predictions as inputs to a single terminal distribution."""
+"""Use matching predictions at the selected origin as inputs to a single terminal distribution."""
 
 from dataclasses import dataclass
 
@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from data.time_utils import interval_to_minutes
 from forecasting.storage import load_forecast
 from portfolio.forecasts import LognormalForecast
 
@@ -20,51 +19,39 @@ class SavedInputs:
 
 
 def saved_inputs(ticker=None, entry=None, expiry=None):
-    """Match the selected chain or use the latest common simulated forecast origin."""
+    """Only combine forecasts for the same instrument, origin and expiry."""
     st.sidebar.subheader("Saved forecasts")
-    selected = {}
+    selected = None
+    values = {}
     for task in ("return", "volatility"):
         run = load_forecast(task)
-        if run is None or not run.final_test.predictions:
+        if run is None or run.latest_forecast is None:
             st.sidebar.caption(f"Run {task.title()} in Forecasting to save predictions for this session.")
             continue
-        duration = pd.Timedelta(minutes=run.settings.horizon * interval_to_minutes(run.interval))
-        times = run.final_test.timestamps
-        if ticker is not None and (ticker != run.settings.ticker or expiry - entry != duration or entry not in times):
-            st.sidebar.caption(f"Saved {task} · {run.settings.ticker} · {duration} · {times[0]:%Y-%m-%d %H:%M} to {times[-1]:%Y-%m-%d %H:%M} UTC. "
-                               "Needs the same ticker, observation time and expiry as the chain.")
+        forecast = run.latest_forecast
+        key = (run.settings.ticker, forecast.timestamp, forecast.target_end)
+        if ticker and key != (ticker, entry, expiry):
+            st.sidebar.caption(f"Saved {task} · {key[0]} · {key[1]:%Y-%m-%d %H:%M} → {key[2]:%Y-%m-%d %H:%M} UTC. "
+                               "Choose the same ticker, observation and expiry as the chain.")
             continue
-        model = st.sidebar.selectbox(f"{task.title()} model", ["Manual", *run.final_test.predictions])
-        if model != "Manual":
-            selected[task] = (run, model, duration, times)
-
-    if not selected:
-        return None
-
-    first, *others = selected.values()
-    run, _, duration, times = first
-    for other, _, horizon, origins in others:
-        if run.settings.ticker != other.settings.ticker or duration != horizon:
-            raise ValueError("Choose forecasts for the same ticker and horizon, or set one input to Manual.")
-        if entry is None and times[-1] != origins[-1]:
-            times = sorted(set(times).intersection(origins))
-    if not times:
-        raise ValueError("The saved forecasts have no common observation. Set one input to Manual.")
-    if entry is None:
-        entry = times[-1]
-        expiry = entry + duration
-
-    values = {}
-    for task, (result, model, _, origins) in selected.items():
-        i = -1 if origins[-1] == entry else origins.index(entry)
-        if result is run:
-            spot = result.final_test.spot_prices[i]
-        values[task] = float(result.final_test.predictions[model][i])
+        model = st.sidebar.selectbox(f"{task.title()} model", ["Manual", *forecast.predictions])
+        if model == "Manual":
+            continue
+        if selected and selected != key:
+            raise ValueError("Choose forecasts for the same ticker, origin and expiry, or set one input to Manual.")
+        selected = key
+        spot = forecast.spot_price
+        values[task] = float(forecast.predictions[model])
         lower_bound = -1 if task == "return" else 0
         if not np.isfinite(values[task]) or values[task] <= lower_bound:
-            raise ValueError(f"The saved {task} cannot define a lognormal distribution. Choose another model.")
-    st.sidebar.caption(f"{run.settings.ticker} · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC · final holdout")
-    return SavedInputs(spot, duration / pd.Timedelta(days=365), values.get("return"), values.get("volatility"))
+            raise ValueError(f"Invalid {task} for a lognormal distribution. Choose another model.")
+
+    if selected is None:
+        return None
+    ticker, entry, expiry = selected
+    st.sidebar.caption(f"{ticker} · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC")
+    years = (expiry - entry) / pd.Timedelta(days=365)
+    return SavedInputs(spot, years, values.get("return"), values.get("volatility"))
 
 
 def price_forecast(spot, years, market_vol, saved):

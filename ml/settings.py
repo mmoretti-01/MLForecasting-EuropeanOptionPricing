@@ -21,6 +21,12 @@ class ValidationSettings:
     test_days: int = 1
     validation_folds: int = 1
     final_test_days: int = 1
+    training_days: int | None = None
+    mode: str = "expanding"
+
+    @property
+    def evaluation_days(self):
+        return self.validation_folds * self.test_days + self.final_test_days
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from math import ceil
 from pathlib import Path
+from time import sleep
 
 import numpy as np
 import pandas as pd
@@ -16,16 +17,31 @@ from data.market_data import MarketData
 
 DATA_FILE = Path(__file__).resolve().parents[1] / "local" / "crypto_data.npz"
 KLINES_URL = "https://data-api.binance.vision/api/v3/klines"
+BACKUP_URL = "https://api.binance.com/api/v3/klines"
 INFORMATION = (*OHLCV, "Quote volume", "Trades", "Taker buy base", "Taker buy quote")
+
+
+def fetch_klines(session, params, timeout=30):
+    """Retry the same candle page on temporary connection failures."""
+    for attempt, url in enumerate((KLINES_URL, BACKUP_URL, KLINES_URL)):
+        try:
+            response = session.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+            return response.json()
+        except requests.exceptions.SSLError:
+            raise
+        except (requests.ConnectionError, requests.Timeout) as error:
+            if attempt == 2:
+                raise requests.ConnectionError("Cannot reach Binance. Check your internet connection and DNS, then retry the update.") from error
+            sleep(attempt + 1)
 
 
 def fetch_minute_close(ticker, timestamp):
     """Fetch only the one-minute candle ending at the observation time."""
     end = int(timestamp.timestamp()) * 1000 - 1
     params = {"symbol": ticker, "interval": "1m", "startTime": end - 59999, "endTime": end, "limit": 1}
-    response = requests.get(KLINES_URL, params=params, timeout=10)
-    response.raise_for_status()
-    rows = response.json()
+    with requests.Session() as session:
+        rows = fetch_klines(session, params, timeout=10)
     if not rows or rows[0][6] != end:
         raise ValueError(f"No {ticker} candle closed at the observation time.")
     return float(rows[0][4])
@@ -46,19 +62,19 @@ def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=73
         rows = []
         next_start_ms = start_ms
         ticker_pages = 0
-        while next_start_ms < end_ms:
-            response = requests.get(KLINES_URL, params={"symbol": ticker, "interval": interval, "startTime": next_start_ms, "endTime": end_ms, "limit": 1000,}, timeout=30,)
-            response.raise_for_status()
-            page = response.json()
-            if not page:
-                break
+        with requests.Session() as session:
+            while next_start_ms < end_ms:
+                params = {"symbol": ticker, "interval": interval, "startTime": next_start_ms, "endTime": end_ms, "limit": 1000}
+                page = fetch_klines(session, params)
+                if not page:
+                    break
 
-            rows.extend(page)
-            ticker_pages += 1
-            if progress_callback:
-                fraction = (ticker_index + min(ticker_pages / pages_per_ticker, 1.0)) / len(tickers)
-                progress_callback(fraction, f"Fetched {ticker} data page {ticker_pages} of about {pages_per_ticker}")
-            next_start_ms = int(page[-1][6]) + 1  # First millisecond after the last close.
+                rows.extend(page)
+                ticker_pages += 1
+                if progress_callback:
+                    fraction = (ticker_index + min(ticker_pages / pages_per_ticker, 1.0)) / len(tickers)
+                    progress_callback(fraction, f"Fetched {ticker} data page {ticker_pages} of about {pages_per_ticker}")
+                next_start_ms = int(page[-1][6]) + 1  # First millisecond after the last close.
 
         history = pd.DataFrame(
             rows,

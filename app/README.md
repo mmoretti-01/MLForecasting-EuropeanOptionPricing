@@ -183,12 +183,31 @@ The dashed pricing density uses a forward and interpolated ATM mark IV.
 Only the forecast density enters the objective.
 It does not replay fills or model coin settlement.
 
+### Forecast at a chosen time
+
+For Direction, Return or Volatility, choose the latest close, a custom
+UTC timestamp, or a saved BTC or ETH option snapshot. A snapshot sets the
+horizon from its expiry. Otherwise choose bars or days. The spot archive
+must cover the origin and enough earlier data for features and training.
+
+The final test ends at the selected origin. Validation folds precede it.
+Each fold fits once. Expanding keeps the first training date fixed, while
+rolling keeps the training length fixed. A training example is eligible
+only when its entire outcome is known at fit time.
+
+After scoring, the app refits at the origin. For example, a seven-day
+forecast on 14 February can use outcomes through 14 February. Its own
+outcome through 21 February appears only if available. Pick the model
+manually using the validation results. The final test measures performance
+independently when kept out of model selection.
+
 ### Saved forecasts in the FEM Playground
 
 Run Return and/or Volatility in Forecasting. The session keeps the latest
 run of each task. Choose either model in the playground and leave any
-other input on Manual. The simulated market uses the latest common
-holdout origin, its spot and the selected forecast horizon. A historical
+other input on Manual. The simulated market uses the selected forecast
+origin, its spot and the selected horizon. Combining two models requires
+matching tickers, origins and expiries. A historical
 chain requires matching BTCUSDT or ETHUSDT predictions at the exact
 observation time with a horizon ending at expiry.
 

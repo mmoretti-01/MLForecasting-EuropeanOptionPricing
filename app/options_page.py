@@ -46,7 +46,7 @@ def render_options_page():
             target = "Volatility" if task == "volatility" else "Kou parameter estimates"
             st.info(f"Open Forecasting and run {target} first. You can also choose Manual inputs.")
             return
-        forecast = saved.final_test.last_forecast
+        forecast = saved.latest_forecast if pricing_model == "Black–Scholes" else saved.final_test.last_forecast
         if pricing_model == "Kou":
             origin = st.sidebar.radio("Pricing date", ("Historical holdout", "Latest saved price"))
             show_kou_boundaries(saved.kou_boundary_counts, saved.kou_window_count)
@@ -115,4 +115,4 @@ def render_options_page():
     if pricing_model == "Kou" and parameter_source == "Saved forecast" and origin == "Latest saved price":
         st.caption("The model uses all completed training periods. The price and expiry are based on the last saved bar, which may be stale.")
     elif parameter_source == "Saved forecast":
-        st.caption("This uses the selected model’s final-holdout forecast. Enter a historical option quote from that forecast origin for a retrospective comparison.")
+        st.caption("This uses the model refitted at the selected forecast origin. Enter a historical option quote from that forecast origin for a retrospective comparison.")

@@ -56,7 +56,7 @@ def prepare_features(market, forecast):
     return frame
 
 
-def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_latest_kou=False, shared_features=None):
+def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_latest_kou=False, shared_features=None, keep_unlabelled=False):
     ticker = forecast.ticker
     task = forecast.task
     horizon = forecast.horizon
@@ -70,6 +70,8 @@ def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_late
         return prepare_kou_dataset(prices, timestamps, ticker, interval_minutes, bar_duration, horizon, window, step, include_latest_kou, forecast.kou_sample_bars)
 
     frame = prepare_features(market, forecast) if shared_features is None else shared_features.copy(deep=False)
+    if not 0 < horizon < len(frame):
+        raise ValueError("Choose a positive horizon shorter than the price history.")
     timestamps = pd.DatetimeIndex(frame["timestamp"])
     required = set(forecast.features)
     if task == "volatility":
@@ -79,7 +81,8 @@ def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_late
         required.update(f"har_rv_{days}d" for days in forecast.har_windows_days)
 
     frame = add_future_target(frame, frame["spot_price"].to_numpy(), timestamps, horizon, bar_duration, task)
-    required.add(f"future_{task}")
+    if not keep_unlabelled:
+        required.add(f"future_{task}")
     unknown = required.difference(frame.columns)
     if unknown:
         raise ValueError(f"Unavailable features: {sorted(unknown)}")
