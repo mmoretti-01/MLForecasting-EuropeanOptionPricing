@@ -1,0 +1,99 @@
+"""Numerical solvers for z = [payoff weights, purchases, sales]."""
+
+from time import monotonic
+
+import clarabel
+import numpy as np
+from scipy.optimize import linprog
+from scipy.sparse import csc_matrix, eye, vstack
+
+from .constraints import PortfolioProblem
+
+
+def solve(problem: PortfolioProblem):
+    """Return the full solution in original units and the variance multiplier, if defined."""
+    if problem.max_std is not None and (problem.max_std < 0 or problem.covariance is None):
+        raise ValueError("A risk limit requires a nonnegative cap and a covariance matrix.")
+    if problem.steps.any():
+        return _linear_solution(problem), None
+    if problem.max_std is not None:
+        return risk_solver(problem)(problem.max_std)
+    return _linear_solution(problem), 0.0
+
+
+def _linear_solution(problem):
+    """Solve in lots where requested. A zero step leaves that variable continuous."""
+    integer = problem.steps > 0
+    scale = np.where(integer, problem.steps, 1.)
+    objective = problem.objective * scale
+    replication = problem.replication.multiply(scale)
+    rhs = np.zeros(replication.shape[0])
+    A, b = problem.A * scale, problem.b
+    bounds = np.column_stack([problem.lower / scale, problem.upper / scale])
+    # Avoid losing a lot to floating-point division, e.g. 0.3 / 0.1.
+    bounds[integer, 0] = np.ceil(bounds[integer, 0] - 1e-10)
+    bounds[integer, 1] = np.floor(bounds[integer, 1] + 1e-10)
+
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        options = {"time_limit": max(0.01, deadline - monotonic()), "mip_rel_gap": 0.0} if integer.any() else {}
+        result = linprog(objective, A_ub=A, b_ub=b, A_eq=replication, b_eq=rhs,
+                         bounds=bounds, integrality=integer, options=options)
+        if not result.success:
+            raise ValueError(result.message)
+        z = scale * result.x
+        if problem.max_std is None:
+            return z
+
+        # A tangent to the standard deviation excludes this point but keeps every feasible one.
+        m = len(problem.covariance)
+        weights = z[:m]
+        gradient = problem.covariance @ weights
+        risk = np.sqrt(max(0., weights @ gradient))
+        if risk <= problem.max_std + 1e-6:
+            return z
+        cut = np.zeros_like(z)
+        cut[:m] = gradient / risk
+        A = np.vstack([A, cut * scale])
+        b = np.r_[b, problem.max_std]
+
+    raise ValueError("Lot-size optimisation timed out. Try a tighter purchase budget.")
+
+
+def risk_solver(problem):
+    """Prepare one continuous cone problem for all risk caps along a frontier."""
+    if problem.steps.any():
+        raise ValueError("Use solve() for discrete option lots.")
+    covariance = problem.covariance
+    m = len(covariance)
+    size = len(problem.objective)
+    equalities = problem.replication.shape[0]
+
+    # Only finite bounds become rows. Weights can be signed and spot can be uncapped.
+    identity = eye(size, format="csr")
+    lower = np.isfinite(problem.lower)
+    upper = np.isfinite(problem.upper)
+    limits = vstack([problem.A, -identity[lower], identity[upper]])
+    bounds = np.r_[problem.b, -problem.lower[lower], problem.upper[upper]]
+
+    # R.T @ R = covariance, including the zero eigenvalue of a constant payoff.
+    values, vectors = np.linalg.eigh(covariance)
+    R = np.sqrt(np.maximum(values, 0))[:, None] * vectors.T
+    risk = np.zeros((m + 1, size))
+    risk[1:, :m] = -R
+    matrix = vstack([problem.replication, limits, risk], format="csc")
+    cones = [clarabel.ZeroConeT(equalities), clarabel.NonnegativeConeT(len(bounds)), clarabel.SecondOrderConeT(m + 1)]
+    settings = clarabel.DefaultSettings()
+    settings.verbose = False
+
+    def solve_cap(max_std):
+        rhs = np.r_[np.zeros(equalities), bounds, max_std, np.zeros(m)]
+        result = clarabel.DefaultSolver(csc_matrix((size, size)), problem.objective, matrix, rhs, cones, settings).solve()
+        if result.status not in (clarabel.SolverStatus.Solved, clarabel.SolverStatus.AlmostSolved):
+            raise ValueError(f"Risk optimisation failed ({result.status}).")
+
+        # Convert the multiplier for standard deviation to one for variance.
+        multiplier = result.z[-m-1] / (2 * max_std) if max_std > 0 else None
+        return np.asarray(result.x), multiplier
+
+    return solve_cap

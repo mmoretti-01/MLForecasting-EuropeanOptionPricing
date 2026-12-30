@@ -29,7 +29,7 @@ class PortfolioProblem:
     lower: np.ndarray
     upper: np.ndarray
     steps: np.ndarray
-    covariance: np.ndarray
+    covariance: np.ndarray | None
     max_std: float | None
 
 

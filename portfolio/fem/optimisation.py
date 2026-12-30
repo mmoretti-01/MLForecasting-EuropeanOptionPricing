@@ -1,15 +1,13 @@
 """Maximise expected profit under a payoff norm or trading limits."""
 
-from dataclasses import dataclass
-from time import monotonic
+from dataclasses import dataclass, replace
 
-import clarabel
 import numpy as np
-from scipy.optimize import linprog
-from scipy.sparse import csc_matrix, eye, hstack, vstack
+from scipy.sparse import eye, hstack
 from scipy.sparse.linalg import spsolve
 
-from .constraints import TradingLimits
+from .constraints import PortfolioProblem, TradingLimits
+from .solvers import risk_solver, solve
 from .execution import EntryCosts, MarketQuotes
 from .expectation import ForecastMoments
 
@@ -54,7 +52,12 @@ def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: Tra
     forecast = forecast.interior(basis)
     unit_costs = basis.B.T @ market.reference_prices
     edge = forecast.g - unit_costs
-    weights, multiplier = _solve(basis, market, forecast, limits, edge, unit_costs)
+    covariance = forecast.covariance if limits.max_std is not None else None
+    problem = _call_problem(basis, market, limits, edge, unit_costs, covariance)
+    if limits.max_std == 0 or not problem.upper[len(edge):].any():
+        return evaluate(basis, market, forecast, np.zeros_like(edge))
+    solution, multiplier = solve(problem)
+    weights = solution[:len(edge)]
     return evaluate(basis, market, forecast, weights, multiplier)
 
 
@@ -78,42 +81,25 @@ def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premium
     prices = np.zeros(basis.B.shape[0]) if premiums is None else premiums
     market = MarketQuotes.simulated(prices, fee=fee, spread=spread)
     limits = TradingLimits(max_quantity, max_loss, max_purchase)
-    weights, _ = _linear_solution(basis, market, limits, edge, unit_costs)
-    return weights
+    problem = _call_problem(basis, market, limits, edge, unit_costs)
+    solution, _ = solve(problem)
+    return solution[:len(edge)]
 
 
-def _solve(basis, market, forecast, limits, edge, unit_costs):
-    max_std = limits.max_std
-    if max_std is not None and (max_std < 0 or forecast.mass_matrix is None):
-        raise ValueError("A risk limit requires a nonnegative standard deviation and the weighted mass matrix.")
-    if max_std == 0:
-        return np.zeros_like(edge, dtype=float), None
-    weights, problem = _linear_solution(basis, market, limits, edge, unit_costs)
-    if market.quantity_step:
-        if max_std is not None and problem is not None:
-            weights = _lot_solution(*problem, market.quantity_step, forecast.covariance, max_std, weights)
-        return weights, None
-    if max_std is None or problem is None:
-        return weights, 0.0
-    covariance = forecast.covariance
-    if weights @ covariance @ weights <= max_std**2:
-        return weights, 0.0
-    solve = _risk_solver(*problem, covariance)
-    return solve(max_std)
-
-
-def _linear_solution(basis, market, limits, edge, unit_costs):
-    """Solve without a risk cap and keep the constraints for tighter budgets."""
+def _call_problem(basis, market, limits, edge, unit_costs, covariance=None):
+    """Bridge the current call-only interface to the general solver until Step 5.6."""
     if min(limits.max_quantity, limits.max_loss, market.fee, market.spread) < 0 or (limits.max_purchase is not None and limits.max_purchase < 0):
         raise ValueError("Trading limits and costs must be nonnegative.")
-    if (market.strikes is None and limits.max_quantity == 0) or np.allclose(edge, 0, atol=1e-12):
-        return np.zeros_like(edge, dtype=float), None
 
     # Variables are payoff heights, calls bought and calls sold. Bw = buys - sales.
     n, m = basis.B.shape
     trades = hstack([basis.B, -eye(n), eye(n)])
     caps = market.calls.caps(market.quantity_step, limits.max_quantity)
-    bounds = [(None, None)] * m + [(0, cap) for cap in caps]
+    if np.allclose(edge, 0, atol=1e-12):
+        caps = np.zeros_like(caps)
+    lower = np.r_[np.full(m, -np.inf), np.zeros(2*n)]
+    upper = np.r_[np.full(m, np.inf), caps]
+    steps = np.r_[np.zeros(m), np.full(2*n, market.quantity_step)]
 
     # Add the fee and any half-spread to the reference cost.
     buy_charge, sell_charge = market.charges
@@ -129,77 +115,7 @@ def _linear_solution(basis, market, limits, edge, unit_costs):
         A = np.vstack([A, purchases])
         b = np.r_[b, limits.max_purchase]
 
-    problem = (objective, trades, A, b, caps)
-    if market.quantity_step:
-        return _lot_solution(*problem, market.quantity_step), problem
-
-    result = linprog(objective, A_ub=A, b_ub=b, A_eq=trades, b_eq=np.zeros(n), bounds=bounds)
-    if not result.success:
-        raise ValueError(result.message)
-    return result.x[:m], problem
-
-
-def _lot_solution(objective, trades, A, b, caps, step, covariance=None, max_std=None, weights=None):
-    """Measure purchases and sales in whole lots. Heights scale by the same step."""
-    n = trades.shape[0]
-    m = len(objective) - 2 * n
-    bounds = [(None, None)] * m + [(0, round(cap / step)) for cap in caps]
-    integer = np.r_[np.zeros(m), np.ones(2 * n)]
-    deadline = monotonic() + 10
-
-    while monotonic() < deadline:
-        if weights is not None:
-            # A tangent to the risk constraint rules out this infeasible portfolio.
-            risk = np.sqrt(max(0, weights @ covariance @ weights))
-            if risk <= max_std + 1e-6:
-                return weights
-            gradient = covariance @ weights / risk
-            A = np.vstack([A, np.r_[gradient, np.zeros(2 * n)]])
-            b = np.r_[b, max_std]
-
-        result = linprog(objective, A_ub=A, b_ub=b / step, A_eq=trades, b_eq=np.zeros(n),
-                         bounds=bounds, integrality=integer, options={"time_limit": max(0.01, deadline - monotonic()), "mip_rel_gap": 0.0})
-        if not result.success:
-            raise ValueError(result.message)
-        weights = result.x[:m] * step
-        if max_std is None:
-            return weights
-    raise ValueError("The lot-size optimisation timed out. Try a tighter purchase budget.")
-
-
-def _risk_solver(objective, trades, A, b, caps, covariance):
-    """Prepare the common matrix once. Only the risk cap changes along the frontier."""
-    n = trades.shape[0]
-    m = len(covariance)
-    size = len(objective)
-
-    # R.T @ R = covariance. Tiny negative eigenvalues can occur through roundoff.
-    values, vectors = np.linalg.eigh(covariance)
-    R = np.sqrt(np.maximum(values, 0))[:, None] * vectors.T
-
-    # Clarabel expects explicit lower and upper bounds on purchases and sales.
-    calls = eye(size, format="csc")[m:]
-    limits = vstack([csc_matrix(A), -calls, calls])
-    upper = np.r_[b, np.zeros(2 * n), caps]
-
-    # The last block puts (max_std, R @ weights) in a second-order cone.
-    risk = np.zeros((m + 1, size))
-    risk[1:, :m] = -R
-    matrix = vstack([trades, limits, risk], format="csc")
-    cones = [clarabel.ZeroConeT(n), clarabel.NonnegativeConeT(len(upper)), clarabel.SecondOrderConeT(m + 1)]
-    settings = clarabel.DefaultSettings()
-    settings.verbose = False
-    def solve(max_std):
-        rhs = np.r_[np.zeros(n), upper, max_std, np.zeros(m)]
-        result = clarabel.DefaultSolver(csc_matrix((size, size)), objective, matrix, rhs, cones, settings).solve()
-        if result.status not in (clarabel.SolverStatus.Solved, clarabel.SolverStatus.AlmostSolved):
-            raise ValueError(f"Risk optimisation failed ({result.status}).")
-
-        # The cone multiplier prices one unit of standard deviation. V = max_std².
-        multiplier = result.z[-m - 1] / (2 * max_std)
-        return np.array(result.x[:m]), multiplier
-
-    return solve
+    return PortfolioProblem(objective, trades.tocsr(), A, b, lower, upper, steps, covariance, limits.max_std)
 
 
 def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
@@ -208,7 +124,9 @@ def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=
     forecast = forecast.interior(basis)
     unit_costs = basis.B.T @ market.reference_prices
     edge = forecast.g - unit_costs
-    weights, problem = _linear_solution(basis, market, limits, edge, unit_costs)
+    problem = _call_problem(basis, market, replace(limits, max_std=None), edge, unit_costs, forecast.covariance)
+    solution, _ = solve(problem)
+    weights = solution[:len(edge)]
     best = evaluate(basis, market, forecast, weights, None if market.quantity_step else 0.0)
     end = best.standard_deviation
     if end == 0:
@@ -217,10 +135,9 @@ def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=
     if market.quantity_step:
         caps = np.unique(np.clip(np.r_[np.linspace(0, end, samples), extra_risks], 0, end))
         candidates = [evaluate(basis, market, forecast, np.zeros_like(weights)), best]
-        covariance = forecast.covariance
         for cap in caps[1:-1]:
-            w = _lot_solution(*problem, market.quantity_step, covariance, cap, weights)
-            candidates.append(evaluate(basis, market, forecast, w))
+            solution, _ = solve(replace(problem, max_std=cap))
+            candidates.append(evaluate(basis, market, forecast, solution[:len(edge)]))
 
         # Different caps can yield the same portfolio. Keep the lowest risk for each profit.
         points = []
@@ -230,9 +147,9 @@ def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=
         return points
 
     caps = np.unique(np.clip(np.r_[np.linspace(0, end, 21), extra_risks], 0, end))
-    solve = _risk_solver(*problem, forecast.covariance)
+    solve_cap = risk_solver(problem)
     points = [evaluate(basis, market, forecast, np.zeros_like(weights))]
     for cap in caps[1:-1]:
-        weights, multiplier = solve(cap)
-        points.append(evaluate(basis, market, forecast, weights, multiplier))
+        solution, multiplier = solve_cap(cap)
+        points.append(evaluate(basis, market, forecast, solution[:len(edge)], multiplier))
     return points + [best]
