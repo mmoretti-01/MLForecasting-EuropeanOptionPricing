@@ -54,6 +54,25 @@ class PayoffBasis:
     def centres(self):
         return self.strikes[1:-1]
 
+    @property
+    def A_call(self):
+        K = self.strikes
+        return np.vstack([np.zeros(len(K)), np.maximum(K[:, None] - K, 0), np.ones(len(K))])
+
+    @property
+    def A_put(self):
+        K = self.strikes
+        return np.vstack([np.ones(len(K)), np.maximum(K - K[:, None], 0), np.zeros(len(K))])
+
+    @property
+    def A_spot(self):
+        return np.r_[-1, self.strikes, 1]
+
+    @cached_property
+    def A(self):
+        """Map signed quantities [calls by strike, puts by strike, spot] to payoff weights."""
+        return np.column_stack([self.A_call, self.A_put, self.A_spot])
+
     @cached_property
     def B(self):
         """Map interior payoff heights to call quantities at all strikes."""
