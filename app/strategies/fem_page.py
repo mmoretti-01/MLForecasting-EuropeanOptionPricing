@@ -106,7 +106,7 @@ def render_fem_page():
     if historical:
         st.caption("Forecast P&L and trading limits include entry costs. Only the historical outcome deducts the estimated delivery fee.")
     mode = st.radio("Weight selection", ("Optimal", "Manual"), horizontal=True, label_visibility="collapsed")
-    moments = ForecastMoments.from_forecast(basis, forecast)
+    moments = ForecastMoments.from_forecast(basis, forecast).interior(basis)
     unit_costs = basis.B.T @ premiums
     # Identical densities have zero edge. Do not optimise quadrature noise.
     if not historical and forecast.mean == setup.forward and forecast.volatility == market_vol:

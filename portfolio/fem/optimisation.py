@@ -47,6 +47,7 @@ def evaluate(basis, market, forecast, weights, multiplier=None):
     """Use the same costs and risk measures for manual and optimised portfolios."""
     weights = np.asarray(weights)
     market.check_grid(basis)
+    forecast = forecast.interior(basis)
     quantities = basis.B @ weights
     # Solver roundoff at a zero bound must not trigger a trade on a missing quote.
     if market.strikes is not None:
@@ -57,6 +58,7 @@ def evaluate(basis, market, forecast, weights, multiplier=None):
 
 def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: TradingLimits) -> OptimisationResult:
     market.check_grid(basis)
+    forecast = forecast.interior(basis)
     unit_costs = basis.B.T @ market.reference_prices
     edge = forecast.g - unit_costs
     weights, multiplier = _solve(basis, market, forecast, limits, edge, unit_costs)
@@ -209,6 +211,7 @@ def _risk_solver(objective, trades, A, b, caps, covariance):
 def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
     """Vary only the risk budget, including the comparison portfolios' risk levels."""
     market.check_grid(basis)
+    forecast = forecast.interior(basis)
     unit_costs = basis.B.T @ market.reference_prices
     edge = forecast.g - unit_costs
     weights, problem = _linear_solution(basis, market, limits, edge, unit_costs)

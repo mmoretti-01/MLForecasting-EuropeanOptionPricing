@@ -9,30 +9,36 @@ from ..forecasts import NumericalForecast
 from .execution import entry_costs
 
 
-def hat_moments(basis, forecast):
-    """Integrate the two hats and their product on each interval."""
-    strikes = basis.strikes
-    a, b = strikes[:-1], strikes[1:]
-    h = b - a
-    mass, first, second = forecast.interval_moments(strikes)
+def element_moments(basis, forecast):
+    """Integrate adjacent basis functions a + b*s and c + d*s on every interval."""
+    K, h = basis.strikes, basis.widths
+    mass, first, second = forecast.interval_moments(np.r_[0, K, np.inf])
 
-    # On [a, b] the two hats are 1-t and t, with t = (s-a)/h.
-    right = (first - a * mass) / h
-    left = mass - right
-    cross = ((a + b) * first - second - a * b * mass) / h**2
+    # Left tail: (K0-s, 1). Interior: (1-t, t). Right tail: (1, s-Kn).
+    a = np.r_[K[0], K[1:] / h, 1]
+    b = np.r_[-1, -1 / h, 0]
+    c = np.r_[1, -K[:-1] / h, -K[-1]]
+    d = np.r_[0, 1 / h, 1]
 
-    return left, right, cross
+    def product(a, b, c, d):
+        return a*c*mass + (a*d + b*c)*first + b*d*second
+
+    def assemble(left, right):
+        # Each interval contributes to two adjacent coefficients along the last axis.
+        values = np.zeros(left.shape[:-1] + (basis.dimension,))
+        values[..., :-1] += left
+        values[..., 1:] += right
+        return values
+
+    g = assemble(a*mass + b*first, c*mass + d*first)
+    diagonal = assemble(product(a, b, a, b), product(c, d, c, d))
+    return g, diagonal, product(a, b, c, d)
 
 
 def payoff_moments(basis, forecast):
-    """Assemble expected hat payoffs and the probability-weighted mass matrix."""
-    left, right, cross = hat_moments(basis, forecast)
-    # Each interior node receives contributions from both adjacent intervals.
-    g = right[:-1] + left[1:]
-    diagonal = (right - cross)[:-1] + (left - cross)[1:]
-    off = cross[1:-1]
-    matrix = diags([off, diagonal, off], [-1, 0, 1], format="csr")
-    return g, matrix
+    """Expected basis payoffs and the tridiagonal mass matrix including both ramps."""
+    g, diagonal, off = element_moments(basis, forecast)
+    return g, diags([off, diagonal, off], [-1, 0, 1], format="csr")
 
 
 def payoff_variance(weights, g, mass_matrix):
@@ -48,20 +54,28 @@ def expected_payoffs(basis, distribution, points=()):
 
 
 def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
-    """Expected payoff less net entry cost. Use spread=0.02 for a 2% full spread."""
+    """Expected profit for the call-only solver's interior heights."""
     costs = entry_costs(basis.B @ weights, premiums, fee, spread)
+    if len(g) == basis.dimension:
+        g = g[2:-2]
     return weights @ g - costs.net
 
 
 @dataclass(frozen=True)
 class ForecastMoments:
-    """Expected hat payoffs and their probability-weighted mass matrix."""
+    """Expected basis payoffs and their probability-weighted mass matrix."""
     g: np.ndarray
     mass_matrix: csr_matrix
 
     @classmethod
     def from_forecast(cls, basis, forecast):
         return cls(*payoff_moments(basis, forecast))
+
+    def interior(self, basis):
+        """Keep only interior hats until the call-only optimiser is replaced."""
+        if len(self.g) == basis.elements - 1:
+            return self
+        return ForecastMoments(self.g[2:-2], self.mass_matrix[2:-2, 2:-2])
 
     def standard_deviation(self, weights):
         return np.sqrt(payoff_variance(weights, self.g, self.mass_matrix))
