@@ -10,7 +10,7 @@ from ..risk import ProfitProfile
 from .constraints import PortfolioProblem, TradingLimits, build_problem
 from .execution import EntryCosts, MarketQuotes
 from .expectation import ForecastMoments
-from .solvers import risk_solver, solve
+from .solvers import SolverTimeout, lot_frontier_solver, risk_solver, solve
 
 
 @dataclass(frozen=True)
@@ -82,30 +82,51 @@ def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: Tra
 
 
 def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
-    """Reuse the same trading constraints while varying the risk limit."""
+    points, _ = frontier_samples(basis, market, forecast, limits, extra_risks, samples)
+    return points
+
+
+def frontier_samples(basis, market, forecast, limits, extra_risks=(), samples=7, current=None):
+    """Return verified portfolios and any risk caps that timed out."""
+    best = current if limits.max_std is None else None
+    skipped = []
     limits = replace(limits, max_std=None)
     problem = build_problem(basis, market, forecast, limits)
-    solution, multiplier = solve(problem)
-    best = _portfolio(basis, market, forecast, limits, solution, multiplier)
+    if best is None:
+        try:
+            solution, multiplier = solve(problem)
+            best = _portfolio(basis, market, forecast, limits, solution, multiplier)
+        except SolverTimeout:
+            if current is None:
+                raise
+            best = current
+            skipped.append(np.inf)
     end = best.standard_deviation
     if end == 0:
-        return [best]
+        return [best], skipped
 
-    points = [evaluate(basis, market, forecast, np.zeros(basis.A.shape[1]))]
+    idle = evaluate(basis, market, forecast, np.zeros(basis.A.shape[1]))
+    points = [best]
     if market.quantity_step:
-        def solve_cap(cap):
-            return solve(replace(problem, max_std=cap))
+        solve_cap = lot_frontier_solver(problem)
     else:
         samples = 21
         solve_cap = risk_solver(problem)
 
     caps = np.unique(np.clip(np.r_[np.linspace(0, end, samples), extra_risks], 0, end))
-    for cap in caps[1:-1]:
-        solution, multiplier = solve_cap(cap)
+    # Start with the looser, usually faster caps so tighter solves inherit their cuts.
+    for cap in caps[-2:0:-1]:
+        if cap >= points[-1].standard_deviation:
+            continue
+        try:
+            solution, multiplier = solve_cap(cap)
+        except SolverTimeout:
+            skipped.append(cap)
+            continue
         point = _portfolio(basis, market, forecast, replace(limits, max_std=cap), solution, multiplier)
-        if point.expected_profit > points[-1].expected_profit + 1e-7 and point.expected_profit < best.expected_profit - 1e-7:
+        if point.expected_profit > 1e-7 and point.expected_profit < points[-1].expected_profit - 1e-7:
             points.append(point)
-    return points + [best]
+    return [idle, *reversed(points)], sorted(skipped)
 
 
 def optimal_weights(basis, e, R):

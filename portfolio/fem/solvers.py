@@ -1,5 +1,6 @@
 """Numerical solvers for z = [payoff weights, purchases, sales]."""
 
+from dataclasses import replace
 from time import monotonic
 
 import clarabel
@@ -8,6 +9,10 @@ from scipy.optimize import linprog
 from scipy.sparse import csc_matrix, eye, vstack
 
 from .constraints import PortfolioProblem
+
+
+class SolverTimeout(ValueError):
+    """No proven solution within the time budget."""
 
 
 def solve(problem: PortfolioProblem):
@@ -21,7 +26,18 @@ def solve(problem: PortfolioProblem):
     return _linear_solution(problem), 0.0
 
 
-def _linear_solution(problem):
+def _risk_tangent(covariance, z):
+    """A portfolio of risk R satisfies cut @ z <= R at every tangent."""
+    m = len(covariance)
+    gradient = covariance @ z[:m]
+    risk = np.sqrt(max(0., z[:m] @ gradient))
+    cut = np.zeros_like(z)
+    if risk > 0:
+        cut[:m] = gradient / risk
+    return risk, cut
+
+
+def _linear_solution(problem, cuts=None, time_limit=10):
     """Use lots for discrete trades and dollar-scaled units for continuous trades."""
     integer = problem.steps > 0
     # A tiny negative spot sale within solver tolerance can be material in dollars.
@@ -32,16 +48,23 @@ def _linear_solution(problem):
     replication = problem.replication.multiply(scale)
     rhs = np.zeros(replication.shape[0])
     A, b = problem.A * scale, problem.b
+    if cuts is None:
+        cuts = []
+    if cuts:
+        A = np.vstack([A, np.asarray(cuts) * scale])
+        b = np.r_[b, np.full(len(cuts), problem.max_std)]
     bounds = np.column_stack([problem.lower / scale, problem.upper / scale])
     # Avoid losing a lot to floating-point division, e.g. 0.3 / 0.1.
     bounds[integer, 0] = np.ceil(bounds[integer, 0] - 1e-10)
     bounds[integer, 1] = np.floor(bounds[integer, 1] + 1e-10)
 
-    deadline = monotonic() + 10
+    deadline = monotonic() + time_limit
     while monotonic() < deadline:
         options = {"time_limit": max(0.01, deadline - monotonic()), "mip_rel_gap": 0.0} if integer.any() else {}
         result = linprog(objective, A_ub=A, b_ub=b, A_eq=replication, b_eq=rhs,
                          bounds=bounds, integrality=integer, options=options)
+        if result.status == 1:
+            raise SolverTimeout("Lot-size optimisation reached its time limit.")
         if not result.success:
             raise ValueError(result.message)
         z = scale * result.x
@@ -49,18 +72,38 @@ def _linear_solution(problem):
             return z
 
         # A tangent to the standard deviation excludes this point but keeps every feasible one.
-        m = len(problem.covariance)
-        weights = z[:m]
-        gradient = problem.covariance @ weights
-        risk = np.sqrt(max(0., weights @ gradient))
+        risk, cut = _risk_tangent(problem.covariance, z)
         if risk <= problem.max_std + 1e-6:
             return z
-        cut = np.zeros_like(z)
-        cut[:m] = gradient / risk
+        cuts.append(cut)
         A = np.vstack([A, cut * scale])
         b = np.r_[b, problem.max_std]
 
-    raise ValueError("Lot-size optimisation timed out. Try a tighter purchase budget.")
+    raise SolverTimeout("Lot-size optimisation reached its time limit.")
+
+
+def lot_frontier_solver(problem):
+    """Reuse valid risk tangents across caps. Only their right-hand side changes."""
+    cuts = []
+    continuous = risk_solver(replace(problem, steps=np.zeros_like(problem.steps)))
+    deadline = monotonic() + 30  # Bound the whole sweep even when 21 samples are requested.
+
+    def solve_cap(cap):
+        if monotonic() >= deadline:
+            raise SolverTimeout("Frontier time limit reached.")
+        # The relaxed optimum gives a useful tangent before the first integer solve.
+        try:
+            z, _ = continuous(cap)
+        except ValueError:
+            pass  # The integer solve can start without this optional tangent.
+        else:
+            risk, cut = _risk_tangent(problem.covariance, z)
+            if risk > 0:
+                cuts.append(cut)
+        remaining = min(10, deadline - monotonic())
+        return _linear_solution(replace(problem, max_std=cap), cuts, remaining), None
+
+    return solve_cap
 
 
 def risk_solver(problem):

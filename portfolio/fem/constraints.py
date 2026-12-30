@@ -72,7 +72,8 @@ def build_problem(basis: PayoffBasis, market: MarketQuotes, forecast: ForecastMo
     at_zero = weights[1] + basis.minimum_strike * weights[0]
     losses = cost - np.vstack([weights[1:-1], at_zero])
     # A negative right slope would eventually breach any finite loss limit.
-    A = np.vstack([losses, -weights[-1]])
+    # Express the slope in dollars per spot-sized move for the solver's absolute tolerance.
+    A = np.vstack([losses, -market.spot * weights[-1]])
     b = np.r_[np.full(len(losses), limits.max_loss), 0.]
 
     # Spot purchases and short reserves both use entry spot plus the trading fee.

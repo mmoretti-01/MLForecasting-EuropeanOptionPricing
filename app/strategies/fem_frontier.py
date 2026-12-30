@@ -5,10 +5,10 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.sparse import csr_matrix
 
-from portfolio.fem import efficient_frontier
+from portfolio.fem.optimisation import frontier_samples
 
 
-frontier_points = st.cache_data(efficient_frontier, show_spinner="Calculating the efficient frontier…",
+frontier_points = st.cache_data(frontier_samples, show_spinner="Calculating the efficient frontier…",
                                 max_entries=8, hash_funcs={csr_matrix: lambda matrix: matrix.toarray()})
 
 
@@ -24,11 +24,15 @@ def plot_frontier(basis, market, moments, limits, current):
         samples = st.selectbox("Risk budgets to sample", [7, 13, 21], help="More budgets can reveal other portfolios but take longer to optimise.")
 
     try:
-        extra_risks = (current.standard_deviation,)
-        points = frontier_points(basis, market, moments, limits, extra_risks, samples)
+        points, skipped = frontier_points(basis, market, moments, limits, (current.standard_deviation,), samples, current)
     except ValueError as error:
         st.warning(f"Could not calculate the frontier. {error}")
         return
+
+    if skipped:
+        missing = ", ".join("uncapped" if np.isinf(cap) else f"{cap:,.2f}" for cap in skipped)
+        st.warning(f"Partial frontier. The solver reached its time limit. Unfinished risk budgets include {missing}. "
+                   "Only completed portfolios are shown.")
 
     risks = np.array([point.standard_deviation for point in points])
     profits = np.array([point.expected_profit for point in points])
@@ -40,8 +44,9 @@ def plot_frontier(basis, market, moments, limits, current):
                     line=dict(color="#0d9488", shape="linear", width=2),
                     marker=dict(size=9, color="#0d9488"),
                     hovertemplate="Standard deviation %{x:,.2f}<br>Expected profit %{y:,.2f}<extra></extra>")
-    fig.add_scatter(x=[risks[-1]], y=[profits[-1]], mode="markers", name="No risk cap",
-                    marker=dict(symbol="diamond", size=16, color="#a478ed"))
+    if np.inf not in skipped:
+        fig.add_scatter(x=[risks[-1]], y=[profits[-1]], mode="markers", name="No risk cap",
+                        marker=dict(symbol="diamond", size=16, color="#a478ed"))
 
     fig.add_scatter(x=[current.standard_deviation], y=[current.expected_profit], name="Current", mode="markers",
                     marker=dict(size=11, color="#e59328"))
