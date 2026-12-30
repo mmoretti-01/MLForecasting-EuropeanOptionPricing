@@ -134,7 +134,7 @@ def render_backtesting_page():
     with st.expander("Fixed trading limits", expanded=True):
         if "backtest_limits" not in st.session_state:
             st.session_state.backtest_limits = TradingLimits(2., 1000., 1000.)
-        limits = trading_controls("backtest")
+        limits = trading_controls("backtest", historical=True)
         st.caption("The loss and risk limits apply before delivery fees. Gross purchases include buy-side entry fees.")
     settings = BacktestSettings(minimum, preferred, maximum, limits, fee, step, volatility, returns, fee_rate=rate)
     files = [DATA_FILE, archive.delivery_file, *(archive.path(t) for t in dates)]

@@ -10,7 +10,7 @@ from requests import RequestException
 from data.market_data import MarketData
 from data.option_data import OptionData, OptionChain, REPLAY_MINUTES
 from data.providers.binance import DATA_FILE, fetch_minute_close
-from options.black_scholes import call_price
+from options.black_scholes import call_price, put_price
 from portfolio.forecasts import LognormalForecast
 from portfolio.fem import MarketQuotes, PayoffBasis
 from .trading_controls import historical_entry_fee
@@ -144,5 +144,6 @@ def simulated_market():
     controls.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes. Changing the grid resets manual weights.")
 
     premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
-    market = MarketQuotes(premiums, fee, spread, quantity_step=step)
+    puts = np.array([put_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
+    market = MarketQuotes.simulated(premiums, puts, spot, fee, spread, quantity_step=step)
     return MarketSetup(basis, market, spot, spot, LognormalForecast(spot, market_vol, years), forecast)

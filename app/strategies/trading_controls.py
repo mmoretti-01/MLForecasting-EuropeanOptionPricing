@@ -5,11 +5,14 @@ import streamlit as st
 from portfolio.fem import TradingLimits
 
 
-def trading_controls(prefix="fem"):
+def trading_controls(prefix="fem", historical=False):
     previous = st.session_state[f"{prefix}_limits"]
-    left, right = st.columns(2)
-    quantity = left.number_input("Max calls per strike", min_value=0.0, value=previous.max_quantity, step=0.1, key=f"{prefix}_quantity_input")
-    loss = right.number_input("Max loss at expiry", min_value=0.0, value=previous.max_loss, step=100.0, key=f"{prefix}_loss_input")
+    quantity = previous.max_quantity
+    if historical:
+        st.caption("Position sizes use the displayed ask for purchases and bid for sales, rounded down to whole lots.")
+    else:
+        quantity = st.number_input("Max calls per strike", min_value=0.0, value=quantity, step=0.1, key=f"{prefix}_quantity_input")
+    loss = st.number_input("Max loss at expiry", min_value=0.0, value=previous.max_loss, step=100.0, key=f"{prefix}_loss_input")
     limit = st.checkbox("Limit gross purchase cost", value=previous.max_purchase is not None, key=f"{prefix}_limit_purchases_input")
     budget = None
     if limit:

@@ -1,4 +1,4 @@
-"""Entry costs for net call positions at each strike."""
+"""Entry prices, available quantities and capital required for a static portfolio."""
 
 from dataclasses import dataclass
 
@@ -11,135 +11,165 @@ class EntryCosts:
     proceeds: float
     fees: float
     spread_cost: float
+    collateral: float = 0.
+    short_spot_fee: float = 0.
 
     @property
     def net(self):
         return self.purchases - self.proceeds
 
+    @property
+    def budget_used(self):
+        """Short proceeds stay locked. The reserve is refundable."""
+        return self.purchases + self.collateral + self.short_spot_fee
 
-def execution_charge(premiums, fee, spread):
-    """Charge per call on either side. The full spread is a fraction of midpoint."""
-    return fee + np.asarray(premiums) * spread / 2
 
+@dataclass(frozen=True)
+class InstrumentQuotes:
+    """One option type in strike order. Prices are in USD."""
+    bid: np.ndarray
+    ask: np.ndarray
+    bid_size: np.ndarray
+    ask_size: np.ndarray
 
-def entry_costs(quantities, premiums, fee=0, spread=0):
-    """Purchases and proceeds already include fees and half the spread."""
-    mid = np.asarray(premiums)
-    charge = execution_charge(mid, fee, spread)
-    purchases = (mid + charge) @ np.maximum(quantities, 0)
-    proceeds = (mid - charge) @ np.maximum(-np.asarray(quantities), 0)
-    fees = fee * np.abs(quantities).sum()
-    spread_cost = (mid * spread / 2) @ np.abs(quantities)
-    return EntryCosts(purchases, proceeds, fees, spread_cost)
+    @classmethod
+    def simulated(cls, premiums, spread):
+        mid = np.asarray(premiums, dtype=float)
+        size = np.full_like(mid, np.inf)
+        return cls(mid * (1 - spread / 2), mid * (1 + spread / 2), size, size)
+
+    @classmethod
+    def from_chain(cls, options, strikes, index_price):
+        rows = options.reindex(strikes)
+        prices = rows[["bid_price", "ask_price"]].to_numpy(dtype=float, na_value=np.nan)
+        sizes = rows[["bid_amount", "ask_amount"]].to_numpy(dtype=float, na_value=0)
+        bid, ask = np.where(prices > 0, prices * index_price, np.nan).T
+        if np.any(bid > ask) or np.isinf(prices).any():
+            raise ValueError("Invalid or crossed option quotes.")
+        valid = np.isfinite(sizes) & (sizes > 0) & (prices > 0)
+        bid_size, ask_size = np.where(valid, sizes, 0).T
+        return cls(bid, ask, bid_size, ask_size)
+
+    @property
+    def midpoint(self):
+        return (self.bid + self.ask) / 2
+
+    def caps(self, step, simulated_maximum=None):
+        """Only simulated quotes need an artificial position limit."""
+        sizes = np.r_[self.ask_size, self.bid_size]
+        if simulated_maximum is not None:
+            sizes = np.where(np.isinf(sizes), simulated_maximum, sizes)
+        if step:
+            sizes = np.floor(sizes / step + 1e-10) * step
+        return sizes
 
 
 @dataclass(frozen=True)
 class MarketQuotes:
-    """Simulated midpoints and spread, or individual call quotes from an archive."""
-    premiums: np.ndarray
-    fee: float = 0.0
-    spread: float = 0.0
+    calls: InstrumentQuotes
+    puts: InstrumentQuotes | None = None
+    spot: float | None = None
+    fee: float = 0.
+    spread: float = 0.
     strikes: np.ndarray | None = None
-    _quotes: tuple[np.ndarray, np.ndarray] | None = None
-    bid_size: np.ndarray | None = None
-    ask_size: np.ndarray | None = None
-    quantity_step: float = 0.0
+    quantity_step: float = 0.
     cap_entry_fee: bool = False
+    spot_fee_rate: float = 0.
 
     def __post_init__(self):
         if not np.isfinite(self.quantity_step) or self.quantity_step < 0:
             raise ValueError("The quantity increment must be nonnegative.")
-        object.__setattr__(self, "premiums", np.asarray(self.premiums, dtype=float))
+        if not np.isfinite(self.spot_fee_rate) or self.spot_fee_rate < 0:
+            raise ValueError("The spot fee rate must be nonnegative.")
 
     @classmethod
-    def from_chain(cls, chain, index_price, fee=0, quantity_step=0, fee_rate=None):
-        """A decimal rate overrides the fixed USD fee and activates the premium cap."""
+    def simulated(cls, calls, puts=None, spot=None, fee=0., spread=0., quantity_step=0., spot_fee_rate=0.):
+        calls = InstrumentQuotes.simulated(calls, spread)
+        puts = InstrumentQuotes.simulated(puts, spread) if puts is not None else None
+        return cls(calls, puts, spot, fee, spread, quantity_step=quantity_step, spot_fee_rate=spot_fee_rate)
+
+    @classmethod
+    def from_chain(cls, chain, index_price, fee=0., quantity_step=0., fee_rate=None, spot_fee_rate=0.):
+        """Convert both sides at the entry index. A percentage fee activates the premium cap."""
         if not np.isfinite(index_price) or index_price <= 0:
             raise ValueError("Provide a positive USD index price at entry.")
         if fee_rate is not None:
             fee = index_price * fee_rate
-        calls = chain.calls.reindex(chain.strikes)
-        prices = calls[["bid_price", "ask_price"]].to_numpy(dtype=float, na_value=np.nan)
-        bid, ask = np.where(prices > 0, prices * index_price, np.nan).T
-        if np.any(bid > ask) or np.isinf(prices).any():
-            raise ValueError("Invalid or crossed call quotes.")
-        sizes = calls[["bid_amount", "ask_amount"]].to_numpy(dtype=float, na_value=0)
-        valid = np.isfinite(sizes) & (sizes > 0) & (prices > 0)
-        bid_size, ask_size = np.where(valid, sizes, 0).T
-        return cls((bid + ask) / 2, fee, strikes=chain.strikes, _quotes=(bid, ask), bid_size=bid_size, ask_size=ask_size,
-                   quantity_step=quantity_step, cap_entry_fee=fee_rate is not None)
-
-    def quantity_caps(self, maximum):
-        """Buys take the ask and sales take the bid."""
-        caps = np.full(2 * len(self.premiums), maximum)
-        if self.strikes is not None:
-            caps = np.minimum(caps, np.r_[self.ask_size, self.bid_size])
-        if self.quantity_step:
-            caps = np.floor(caps / self.quantity_step + 1e-10) * self.quantity_step
-        return caps
+        calls = InstrumentQuotes.from_chain(chain.calls, chain.strikes, index_price)
+        puts = InstrumentQuotes.from_chain(chain.puts, chain.strikes, index_price)
+        return cls(calls, puts, index_price, fee, strikes=chain.strikes, quantity_step=quantity_step,
+                   cap_entry_fee=fee_rate is not None, spot_fee_rate=spot_fee_rate)
 
     def valid_quantities(self, quantities):
         if not self.quantity_step:
             return True
-        lots = quantities / self.quantity_step
+        lots = np.asarray(quantities)[:2 * len(self.calls.bid)] / self.quantity_step
         return np.allclose(lots, np.rint(lots), atol=1e-6, rtol=0)
-
-    @property
-    def bid(self):
-        if self._quotes is not None:
-            return self._quotes[0]
-        return self.premiums * (1 - self.spread / 2)
-
-    @property
-    def ask(self):
-        if self._quotes is not None:
-            return self._quotes[1]
-        return self.premiums * (1 + self.spread / 2)
-
-    @property
-    def reference_prices(self):
-        # A one-sided trade uses its only price. Both directions are blocked if neither exists.
-        if self._quotes is None:
-            return self.premiums
-        available = np.fmax(self.bid, self.ask)
-        return np.where(np.isnan(self.premiums), np.nan_to_num(available), self.premiums)
 
     def entry_fees(self, prices):
         if self.cap_entry_fee:
             return np.minimum(self.fee, 0.125 * prices)
         return np.full_like(prices, self.fee, dtype=float)
 
-    @property
-    def charges(self):
-        """Costs relative to the reference price, separately for buys and sales."""
-        half_spread = np.nan_to_num(self.ask - self.bid) / 2
-        buy = half_spread + self.entry_fees(self.ask)
-        sell = half_spread + self.entry_fees(self.bid)
-        # Absent quote sides already have a zero quantity limit.
-        return np.nan_to_num(buy), np.nan_to_num(sell)
+    def execution_prices(self):
+        """Effective buy and sell prices in the column order of basis.A."""
+        if self.puts is None or self.spot is None:
+            raise ValueError("Provide put quotes and spot for joint execution.")
+        ask = np.r_[self.calls.ask, self.puts.ask]
+        bid = np.r_[self.calls.bid, self.puts.bid]
+        buys = np.r_[ask + self.entry_fees(ask), self.spot * (1 + self.spot_fee_rate)]
+        sales = np.r_[bid - self.entry_fees(bid), self.spot * (1 - self.spot_fee_rate)]
+        return buys, sales
 
     def check_grid(self, basis):
         if self.strikes is not None and not np.array_equal(self.strikes, basis.strikes):
             raise ValueError("The payoff grid must match the option chain strikes.")
 
     def costs(self, quantities):
-        q = np.asarray(quantities)
+        """Net signed trades by instrument before charging fees and spread."""
+        q = np.asarray(quantities, dtype=float)
+        n = len(self.calls.bid)
         if not self.valid_quantities(q):
-            raise ValueError(f"Call quantities must be multiples of {self.quantity_step:g}.")
-        if self._quotes is None:
-            return entry_costs(q, self.premiums, self.fee, self.spread)
+            raise ValueError(f"Option quantities must be multiples of {self.quantity_step:g}.")
+        if q.shape == (n,):
+            return self.option_costs(self.calls, q)
+        if q.shape != (2*n + 1,) or self.puts is None or self.spot is None:
+            raise ValueError("Provide one quantity per call and put, followed by the spot quantity.")
+
+        calls = self.option_costs(self.calls, q[:n])
+        puts = self.option_costs(self.puts, q[n:-1])
+        purchase = self.spot * max(q[-1], 0.)
+        short = self.spot * max(-q[-1], 0.)
+        spot_fee = self.spot_fee_rate * (purchase + short)
+        return EntryCosts(calls.purchases + puts.purchases + purchase * (1 + self.spot_fee_rate),
+                          calls.proceeds + puts.proceeds + short * (1 - self.spot_fee_rate),
+                          calls.fees + puts.fees + spot_fee, calls.spread_cost + puts.spread_cost,
+                          collateral=short, short_spot_fee=short * self.spot_fee_rate)
+
+    def option_costs(self, quotes, q):
         buys, sales = q > 0, q < 0
-        if np.isnan(self.ask[buys]).any() or np.isnan(self.bid[sales]).any():
+        if np.isnan(quotes.ask[buys]).any() or np.isnan(quotes.bid[sales]).any():
             raise ValueError("Buying requires an ask and selling requires a bid.")
-        exceeded = (q > self.ask_size + 1e-7) | (-q > self.bid_size + 1e-7)
-        if exceeded.any():
-            strike = self.strikes[exceeded][0]
-            raise ValueError(f"Position exceeds displayed size at strike {strike:,.2f}.")
-        buy_fees = self.entry_fees(self.ask[buys]) @ q[buys]
-        sell_fees = self.entry_fees(self.bid[sales]) @ -q[sales]
-        purchases = self.ask[buys] @ q[buys] + buy_fees
-        proceeds = self.bid[sales] @ -q[sales] - sell_fees
-        # The spread relative to a midpoint is unknown for any one-sided trade.
+        if np.any(q > quotes.ask_size + 1e-7) or np.any(-q > quotes.bid_size + 1e-7):
+            raise ValueError("Option position exceeds displayed size.")
+        buy_fees = self.entry_fees(quotes.ask[buys]) @ q[buys]
+        sell_fees = self.entry_fees(quotes.bid[sales]) @ -q[sales]
+        purchases = quotes.ask[buys] @ q[buys] + buy_fees
+        proceeds = quotes.bid[sales] @ -q[sales] - sell_fees
+        # The midpoint spread cost is unknown for one-sided trades.
         traded = q != 0
-        spread_cost = (self.ask - self.bid)[traded] @ np.abs(q[traded]) / 2
+        spread_cost = (quotes.ask - quotes.bid)[traded] @ np.abs(q[traded]) / 2
         return EntryCosts(purchases, proceeds, buy_fees + sell_fees, spread_cost)
+
+    @property
+    def reference_prices(self):
+        """Reference for the current call-only solver, including one-sided quotes."""
+        available = np.fmax(self.calls.bid, self.calls.ask)
+        return np.where(np.isnan(self.calls.midpoint), np.nan_to_num(available), self.calls.midpoint)
+
+    @property
+    def charges(self):
+        half_spread = np.nan_to_num(self.calls.ask - self.calls.bid) / 2
+        buy = half_spread + self.entry_fees(self.calls.ask)
+        sell = half_spread + self.entry_fees(self.calls.bid)
+        return np.nan_to_num(buy), np.nan_to_num(sell)

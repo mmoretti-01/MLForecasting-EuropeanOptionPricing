@@ -6,7 +6,7 @@ import numpy as np
 from scipy.sparse import csr_matrix, diags
 
 from ..forecasts import NumericalForecast
-from .execution import entry_costs
+from .execution import MarketQuotes
 
 
 def element_moments(basis, forecast):
@@ -55,7 +55,7 @@ def expected_payoffs(basis, distribution, points=()):
 
 def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
     """Expected profit for the call-only solver's interior heights."""
-    costs = entry_costs(basis.B @ weights, premiums, fee, spread)
+    costs = MarketQuotes.simulated(premiums, fee=fee, spread=spread).costs(basis.B @ weights)
     if len(g) == basis.dimension:
         g = g[2:-2]
     return weights @ g - costs.net

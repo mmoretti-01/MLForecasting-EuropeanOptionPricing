@@ -47,13 +47,13 @@ def optimised_portfolio(basis, market, moments, edge):
     method = "Trading limits" if market.strikes is not None or market.quantity_step else st.radio("Optimisation constraint", methods, index=st.session_state.get("fem_method", 0), horizontal=True, key="fem_method_input")
     st.session_state.fem_method = methods.index(method)
     if method == "Trading limits":
-        limits = trading_controls()
+        limits = trading_controls(historical=market.strikes is not None)
         result = optimise(basis, market, moments, limits)
         multiplier = result.multiplier
         if limits.max_std is not None and multiplier is not None:
             st.caption(f"Variance multiplier λ = {multiplier:.6g}. One extra dollar of standard deviation is worth about ${2 * limits.max_std * multiplier:.3f} in expected profit near this limit.")
         if market.strikes is None and (market.fee or market.spread):
-            baseline = optimise(basis, MarketQuotes(market.premiums, quantity_step=market.quantity_step), moments, limits)
+            baseline = optimise(basis, MarketQuotes.simulated(market.calls.midpoint, quantity_step=market.quantity_step), moments, limits)
             st.caption(f"With zero fees and spread, the best expected profit under the same limits is {baseline.expected_profit:,.2f}.")
         if np.allclose(result.weights, 0):
             st.info("No trade is optimal under these assumptions and limits.")
@@ -67,7 +67,7 @@ def optimised_portfolio(basis, market, moments, edge):
     rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": np.r_[0, result.weights, 0],
                          "Call quantity": result.quantities})
     if market.strikes is not None:
-        rows["Max buy"], rows["Max sell"] = np.split(market.quantity_caps(limits.max_quantity), 2)
+        rows["Max buy"], rows["Max sell"] = np.split(market.calls.caps(market.quantity_step), 2)
     columns = {"Payoff height": st.column_config.NumberColumn(format="%.2f", help="Gross payoff at this strike, before premiums."),
                "Call quantity": st.column_config.NumberColumn(format="%.5f", help="Positive buys calls, negative sells calls.")}
     st.dataframe(rows, column_config=columns, hide_index=True, width="stretch", height=280)
@@ -100,7 +100,7 @@ def render_fem_page():
     forecast, benchmark = setup.forecast, setup.benchmark
     historical = market.strikes is not None
     market_vol = benchmark.volatility if benchmark else None
-    premiums = market.premiums
+    premiums = market.calls.midpoint
     show_overview(setup.spot, setup.forward, market_vol, forecast)
     st.subheader("Portfolio construction")
     if historical:
@@ -162,14 +162,14 @@ def render_fem_page():
         if historical:
             st.caption("Buys use the ask and sales use the bid. Missing prices or sizes block that side.")
         st.caption("Positive quantities buy calls. Negative quantities sell them. Quotes exclude fees. Hat costs and edges use midpoints before trading costs.")
-        calls = pd.DataFrame({"Strike": basis.strikes, "Bid": market.bid, "Midpoint": premiums, "Ask": market.ask,
+        calls = pd.DataFrame({"Strike": basis.strikes, "Bid": market.calls.bid, "Midpoint": premiums, "Ask": market.calls.ask,
                               "Call quantity": result.quantities,
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         if historical:
-            calls["Buy fee per call"] = market.entry_fees(market.ask)
-            calls["Sell fee per call"] = market.entry_fees(market.bid)
-            calls["Bid size"] = market.bid_size
-            calls["Ask size"] = market.ask_size
+            calls["Buy fee per call"] = market.entry_fees(market.calls.ask)
+            calls["Sell fee per call"] = market.entry_fees(market.calls.bid)
+            calls["Bid size"] = market.calls.bid_size
+            calls["Ask size"] = market.calls.ask_size
             st.caption("Midpoint edges are blank when a required quote is missing. The optimiser uses each available side independently.")
         st.dataframe(calls, hide_index=True, width="stretch")
 

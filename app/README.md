@@ -84,7 +84,7 @@ from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLim
 basis = PayoffBasis(80, 100, 4)
 forecast = NumericalForecast(uniform(loc=75, scale=30))
 moments = ForecastMoments.from_forecast(basis, forecast)
-market = MarketQuotes([12, 8, 4.5, 2, 0.25], fee=0.01, spread=0.01)
+market = MarketQuotes.simulated([12, 8, 4.5, 2, 0.25], fee=0.01, spread=0.01)
 limits = TradingLimits(max_quantity=0.8, max_loss=1, max_purchase=5)
 result = optimise(basis, market, moments, limits)
 print(result.expected_profit, result.standard_deviation)

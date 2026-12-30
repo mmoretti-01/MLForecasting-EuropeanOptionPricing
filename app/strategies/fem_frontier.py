@@ -21,7 +21,8 @@ def plot_frontier(basis, market, moments, limits, current, mode):
         manual = None
     budget = limits.max_purchase
     budget_label = "unlimited" if budget is None else f"{budget:,.2f}"
-    st.caption(f"Trading limits · {limits.max_quantity:g} calls per strike · maximum loss {limits.max_loss:,.2f} · purchase budget {budget_label}. "
+    sizes = "displayed bid and ask sizes" if market.strikes is not None else f"{limits.max_quantity:g} calls per strike"
+    st.caption(f"Trading limits · {sizes} · maximum loss {limits.max_loss:,.2f} · purchase budget {budget_label}. "
                "Only the P&L standard deviation limit varies. Edit limits under Optimal → Trading limits.")
 
     samples = 7
@@ -32,7 +33,7 @@ def plot_frontier(basis, market, moments, limits, current, mode):
         exceeded = []
         if not market.valid_quantities(result.quantities):
             exceeded.append("call increment")
-        if max(abs(result.quantities)) > limits.max_quantity + 1e-7:
+        if market.strikes is None and max(abs(result.quantities)) > limits.max_quantity + 1e-7:
             exceeded.append("calls per strike")
         if result.max_loss > limits.max_loss + 1e-6:
             exceeded.append("maximum loss")

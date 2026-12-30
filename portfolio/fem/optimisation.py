@@ -82,7 +82,8 @@ def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premium
     """Chapter 4 interface for callers that only need weights."""
     if premiums is None and (max_purchase is not None or spread):
         raise ValueError("Provide call midpoints for a purchase budget or spread.")
-    market = MarketQuotes(np.zeros(basis.B.shape[0]) if premiums is None else np.asarray(premiums), fee, spread)
+    prices = np.zeros(basis.B.shape[0]) if premiums is None else premiums
+    market = MarketQuotes.simulated(prices, fee=fee, spread=spread)
     limits = TradingLimits(max_quantity, max_loss, max_purchase)
     weights, _ = _linear_solution(basis, market, limits, edge, unit_costs)
     return weights
@@ -112,13 +113,13 @@ def _linear_solution(basis, market, limits, edge, unit_costs):
     """Solve without a risk cap and keep the constraints for tighter budgets."""
     if min(limits.max_quantity, limits.max_loss, market.fee, market.spread) < 0 or (limits.max_purchase is not None and limits.max_purchase < 0):
         raise ValueError("Trading limits and costs must be nonnegative.")
-    if limits.max_quantity == 0 or np.allclose(edge, 0, atol=1e-12):
+    if (market.strikes is None and limits.max_quantity == 0) or np.allclose(edge, 0, atol=1e-12):
         return np.zeros_like(edge, dtype=float), None
 
     # Variables are payoff heights, calls bought and calls sold. Bw = buys - sales.
     n, m = basis.B.shape
     trades = hstack([basis.B, -eye(n), eye(n)])
-    caps = market.quantity_caps(limits.max_quantity)
+    caps = market.calls.caps(market.quantity_step, limits.max_quantity)
     bounds = [(None, None)] * m + [(0, cap) for cap in caps]
 
     # Add the fee and any half-spread to the reference cost.
@@ -170,7 +171,7 @@ def _lot_solution(objective, trades, A, b, caps, step, covariance=None, max_std=
         weights = result.x[:m] * step
         if max_std is None:
             return weights
-    raise ValueError("The lot-size optimisation timed out. Try a smaller position limit.")
+    raise ValueError("The lot-size optimisation timed out. Try a tighter purchase budget.")
 
 
 def _risk_solver(objective, trades, A, b, caps, covariance):
