@@ -3,5 +3,6 @@ from .sensitivity import ProfitSensitivities, profit_sensitivities
 from .replication import replicate_portfolio
 from .execution import InstrumentQuotes, MarketQuotes
 from .expectation import ForecastMoments, expected_payoffs, expected_profit, payoff_moments, payoff_variance
-from .optimisation import TradingLimits, OptimisationResult, evaluate, optimise, efficient_frontier, constrained_weights, optimal_weights
+from .constraints import TradingLimits, PortfolioProblem, build_problem
+from .optimisation import OptimisationResult, evaluate, optimise, efficient_frontier, constrained_weights, optimal_weights
 from .scenarios import scenario_grid

@@ -9,16 +9,9 @@ from scipy.optimize import linprog
 from scipy.sparse import csc_matrix, eye, hstack, vstack
 from scipy.sparse.linalg import spsolve
 
+from .constraints import TradingLimits
 from .execution import EntryCosts, MarketQuotes
 from .expectation import ForecastMoments
-
-
-@dataclass(frozen=True)
-class TradingLimits:
-    max_quantity: float
-    max_loss: float
-    max_purchase: float | None = None
-    max_std: float | None = None
 
 
 @dataclass(frozen=True)
