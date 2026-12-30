@@ -40,7 +40,7 @@ def market_setup():
 
 def entry_fee():
     return st.sidebar.number_input("Entry fee per option", min_value=0.0, value=0.0, step=0.01,
-                                   help="USD per option bought or sold after netting by strike. Exclude delivery fees here. Historical outcomes estimate those separately.")
+                                   help="USD per option bought or sold after netting by strike. Historical delivery charges are estimated separately.")
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -92,7 +92,7 @@ def historical_market(default_coin):
 
     expiry = st.sidebar.selectbox("Expiration (UTC)", sorted(quotes.expiration.unique()), format_func=expiry_label)
     chain = OptionChain(entry, expiry, quotes[quotes.expiration == expiry])
-    basis = PayoffBasis.from_strikes(chain.strikes)
+    basis = PayoffBasis.from_chain(chain)
     spot = entry_price(coin, entry)
     st.caption(f"Deribit · {coin} calls and puts · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC · {len(chain.strikes)} strikes")
     if spot is None:

@@ -70,14 +70,15 @@ class Forecaster:
             test.last_forecast = ForecastResult(timestamp, self._target_end(timestamp), test.spot_prices[-1], predictions, test.actual_values[-1])
         return WalkForwardResult(self.settings, self.models, self.interval, self.features, folds, average, test)
 
-    def predict(self, date=None, validation=ValidationSettings()):
+    def predict(self, date=None, validation=ValidationSettings(), selected=None):
         origin = self._origin(date)
         train = training_data(self.labelled, origin, self.duration, validation, origin)
         row = self.frame[self.frame.timestamp == origin]
         inputs = row.drop(columns=self.target)
-        args = (train, inputs, self.features, self.target, self.models.names)
+        names = tuple(name for name in self.models.names if selected is None or name == selected)
+        args = (train, inputs, self.features, self.target, names)
         if self.settings.task == "volatility":
-            variances = predict_variances(*args, self.models.tree_max_depth, *self._volatility_inputs(train, inputs))
+            variances = predict_variances(*args, self.models.tree_max_depth, *self._volatility_inputs(train, inputs), selected=selected)
             predictions = {name.lower().replace(" ", "_"): float(np.sqrt(v[0])) for name, v in variances.items()}
         else:
             fitted = fit_models(*args, self.settings.task, self.models.tree_max_depth)

@@ -70,16 +70,16 @@ def show_results(results):
         st.plotly_chart(curve, width="stretch")
 
         comparison = go.Figure()
-        for name, color in [("Expected", "#a478ed"), ("Realised", "#0d9488")]:
-            comparison.add_bar(x=completed.Entry.dt.strftime("%Y-%m-%d"), y=completed[name], name=name, marker_color=color)
-        comparison.update_layout(title="Expected versus realised P&L before delivery fees", yaxis_title="USD",
+        for name, color in [("Expected", "#a478ed"), ("Net", "#0d9488")]:
+            comparison.add_bar(x=completed.Entry.dt.strftime("%Y-%m-%d"), y=completed[name], name="Realised" if name == "Net" else name, marker_color=color)
+        comparison.update_layout(title="Expected versus realised net P&L", yaxis_title="USD",
                                  xaxis=dict(type="category", title="Entry date (UTC)"), legend_orientation="h", height=380)
         st.plotly_chart(comparison, width="stretch")
-        st.caption("Both bars include entry fees and bid–ask execution. Net P&L also deducts estimated delivery fees.")
+        st.caption("Both bars include bid–ask execution, entry fees and estimated delivery fees.")
         st.subheader("Individual portfolios")
-        columns = ["Entry", "Expiry", "Days", "Status", "Expected", "Realised", "Delivery fee", "Net",
+        columns = ["Entry", "Expiry", "Days", "Status", "Solver", "Expected", "Realised", "Delivery fee", "Net",
                    "Cumulative", "Drawdown", "Entry cost", "Entry fees", "Settlement", "Source", "Calls", "Puts", "Spot quantity", "Budget used"]
-        table = completed.reindex(columns=columns)
+        table = completed.reindex(columns=columns).rename(columns={"Realised": "Before delivery"})
         precision = {name: 2 for name in table.select_dtypes("float") if name != "Spot quantity"}
         spot_column = st.column_config.NumberColumn(format="%.8f")
         st.dataframe(table.round(precision), column_config={"Spot quantity": spot_column}, hide_index=True, width="stretch")
@@ -128,7 +128,7 @@ def render_backtesting_page():
     prices = {f"{c.name} · {c.selected_model}": c for c in configs if c.task == "return"}
     returns = prices.get(st.sidebar.selectbox("Expected terminal price", ["Market forward", *prices]))
     volatility = volatility_choice(configs, ticker, market.interval, maximum)
-    st.sidebar.caption(f"{ticker} · {market.interval} bars. Fitted models repeat validation and refit at entry.")
+    st.sidebar.caption(f"{ticker} · {market.interval} bars. Only the selected models refit at entry. Run validation in Forecasting.")
     st.sidebar.subheader("Execution")
     fee, rate = historical_entry_fee("backtest", default_usd=27. if coin == "BTC" else 0.)
     step = st.sidebar.number_input("Option quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1., format="%.4f")
@@ -137,7 +137,7 @@ def render_backtesting_page():
         if "backtest_limits" not in st.session_state:
             st.session_state.backtest_limits = TradingLimits(2., 1000., 1000.)
         limits = trading_controls("backtest", historical=True)
-        st.caption("The loss and risk limits apply before delivery fees. Gross purchases include buy-side entry fees.")
+        st.caption("Loss and risk limits include estimated delivery fees. Gross purchases include buy-side entry fees.")
     settings = BacktestSettings(minimum, preferred, maximum, limits, fee, step, volatility, returns, fee_rate=rate, spot_fee_rate=spot_entry_fee("backtest"))
     files = [DATA_FILE, archive.delivery_file, *(archive.path(t) for t in dates)]
     signature = (coin, age, settings, tuple((f.name, f.stat().st_mtime_ns) for f in files if f.exists()))

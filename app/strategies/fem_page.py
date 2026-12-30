@@ -9,7 +9,7 @@ from .fem_market import market_setup
 from .trading_controls import trading_controls
 from .fem_outcome import historical_outcome
 from .fem_forecast import show_overview
-from portfolio.fem import ForecastMoments, TradingLimits, optimise
+from portfolio.fem import ForecastMoments, SolverStatus, TradingLimits, optimise
 from portfolio.fem.solvers import SolverTimeout
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
@@ -23,7 +23,7 @@ solve_portfolio = st.cache_data(optimise, show_spinner="Optimising the portfolio
 
 def show_positions(basis, result, coin):
     st.markdown(f"**Spot position**  {result.spot:+.8g} {coin or 'units'}")
-    rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": result.weights[1:-1],
+    rows = pd.DataFrame({"Strike": basis.strikes, "Payoff height": basis.payoff(basis.strikes, result.weights),
                          "Calls": result.calls, "Puts": result.puts})
     st.dataframe(rows, hide_index=True, width="stretch", height=280)
     st.caption("Positive quantities are long, negative quantities are short. Heights exclude entry costs.")
@@ -44,7 +44,7 @@ def show_metrics(result):
         right.metric("Sale proceeds", f"{costs.proceeds:,.2f}", help="Bid prices less selling fees.")
         left.metric("Entry fees", f"{costs.fees:,.2f}")
         right.metric("Spread cost", "—" if np.isnan(costs.spread_cost) else f"{costs.spread_cost:,.2f}", help="Unavailable when a traded strike lacks a midpoint.")
-        left.metric("Expected payoff", f"{result.expected_payoff:,.2f}")
+        left.metric("Expected payoff after delivery", f"{result.expected_payoff:,.2f}")
 
 
 def render_fem_page():
@@ -57,14 +57,11 @@ def render_fem_page():
     forecast, benchmark = setup.forecast, setup.benchmark
     historical = market.strikes is not None
     market_vol = benchmark.volatility if benchmark else None
-    premiums = market.calls.midpoint
     show_overview(setup.spot, setup.forward, market_vol, forecast)
     st.subheader("Portfolio construction")
     if historical:
-        st.caption("Forecast P&L and trading limits include entry costs. Only the historical outcome deducts the estimated delivery fee.")
+        st.caption("P&L and risk limits include entry costs and estimated delivery fees. Friday expiries incur fees. Other days are assumed exempt.")
     moments = ForecastMoments.from_forecast(basis, forecast)
-    # Interior call butterflies are a midpoint benchmark for the density plot only.
-    edge = moments.g[2:-2] - basis.B.T @ premiums
     if "fem_limits" not in st.session_state:
         st.session_state.fem_limits = TradingLimits(2.0, 1000.0, 1000.0)
 
@@ -80,13 +77,15 @@ def render_fem_page():
         except ValueError as error:
             st.error(f"Could not optimise the portfolio. {error}")
             return
-        if not result.optimal:
+        if result.status == SolverStatus.FEASIBLE:
             st.warning(f"The {seconds}-second search ended before optimality was proven. The displayed trades satisfy your limits.")
+        elif result.status == SolverStatus.APPROXIMATE:
+            st.warning("The solver reached reduced accuracy. The displayed trades passed the limit checks.")
         elif not result.quantities.any():
             st.info("No trade is optimal under these assumptions and limits.")
         show_positions(basis, result, setup.coin)
     with results:
-        st.markdown("**Optimal portfolio**" if result.optimal else "**Feasible portfolio**")
+        st.markdown(f"**Portfolio · {result.status.value}**")
         show_metrics(result)
         if limits.max_std and result.multiplier is not None:
             st.caption(f"Expected profit per extra dollar of risk at this limit is {2 * limits.max_std * result.multiplier:.3f}.")
@@ -131,7 +130,7 @@ def render_fem_page():
                 st.caption("Market curve unavailable. No valid forward or insufficient mark IVs around it.")
             elif historical:
                 st.caption("The dashed curve approximates market pricing with one volatility. Only your forecast weights P&L.")
-            plot_experiment(basis, result, distribution, edge, benchmark, outcome)
+            plot_experiment(basis, result, distribution, benchmark, outcome)
     if frontier.open:
         with frontier:
             plot_frontier(basis, market, moments, limits, result)
@@ -140,4 +139,5 @@ def render_fem_page():
             plot_scenarios(basis, result, forecast, setup.forward or setup.spot, market_vol, limits.max_std)
     if not historical and tabs[3].open:
         with tabs[3]:
+            edge = moments.g[2:-2] - basis.B.T @ market.calls.midpoint
             plot_comparison(basis, result.weights, distribution, benchmark.distribution, edge)

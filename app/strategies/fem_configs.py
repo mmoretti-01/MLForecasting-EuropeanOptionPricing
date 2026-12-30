@@ -5,7 +5,7 @@ import streamlit as st
 from data.market_data import MarketData
 from data.providers.binance import DATA_FILE
 from ml.config import load_configs
-from ml.train_models import run_forecast
+from ml.train_models import predict_selected
 
 
 def configured_predictions(tasks, ticker, entry, expiry):
@@ -36,11 +36,8 @@ def configured_predictions(tasks, ticker, entry, expiry):
         key = f"fem_prediction_{task}"
         signature = (config, entry, expiry, version)
         if run:
-            with st.spinner(f"Evaluating and refitting the {task} model…"):
-                result = run_forecast(config, market, entry, expiry, include_actual=False)
-                if config.selected_model not in result.latest_forecast.predictions:
-                    raise ValueError(f"{config.selected_model.upper()} produced no valid forecast. Check convergence in Forecasting.")
-                value = result.latest_forecast.predictions[config.selected_model]
+            with st.spinner(f"Fitting the {task} model…"):
+                value = predict_selected(config, market, entry, expiry)
                 st.session_state[key] = (signature, float(value))
         previous, value = st.session_state.get(key, (None, None))
         if previous != signature:

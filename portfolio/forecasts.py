@@ -6,6 +6,19 @@ from scipy.special import ndtr
 from scipy.stats import lognorm
 
 
+def physical_forecast(spot, years, mean, annual_volatility, simple_return=None, period_volatility=None):
+    """Use the chosen defaults wherever a forecast for the expiry horizon is absent."""
+    if not np.isfinite(years) or years <= 0:
+        raise ValueError("Time to expiry must be positive.")
+    if simple_return is not None:
+        mean = spot * (1 + simple_return)
+    if period_volatility is not None:
+        annual_volatility = period_volatility / np.sqrt(years)
+    if any(x is None or not np.isfinite(x) or x <= 0 for x in (mean, annual_volatility)):
+        raise ValueError("Provide a positive terminal mean, volatility and time to expiry.")
+    return LognormalForecast(mean, annual_volatility, years)
+
+
 class LognormalForecast:
     def __init__(self, mean, volatility, years):
         self.mean = mean

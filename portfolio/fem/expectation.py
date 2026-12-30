@@ -6,12 +6,11 @@ import numpy as np
 from scipy.sparse import csr_matrix, diags
 
 from ..forecasts import NumericalForecast
-from .execution import MarketQuotes
 
 
 def element_moments(basis, forecast):
     """Integrate adjacent basis functions a + b*s and c + d*s on every interval."""
-    K, h = basis.strikes, basis.widths
+    K, h = basis.knots, basis.widths
     mass, first, second = forecast.interval_moments(np.r_[0, K, np.inf])
 
     # Left tail: (K0-s, 1). Interior: (1-t, t). Right tail: (1, s-Kn).
@@ -51,14 +50,6 @@ def expected_payoffs(basis, distribution, points=()):
     """Accept an interval-moment forecast or an ordinary continuous distribution."""
     forecast = distribution if hasattr(distribution, "interval_moments") else NumericalForecast(distribution, points)
     return payoff_moments(basis, forecast)[0]
-
-
-def expected_profit(basis, weights, premiums, g, fee=0, spread=0):
-    """Expected profit for the call-only solver's interior heights."""
-    costs = MarketQuotes.simulated(premiums, fee=fee, spread=spread).costs(basis.B @ weights)
-    if len(g) == basis.dimension:
-        g = g[2:-2]
-    return weights @ g - costs.net
 
 
 @dataclass(frozen=True)

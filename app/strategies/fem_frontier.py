@@ -32,7 +32,7 @@ def plot_frontier(basis, market, moments, limits, current):
     if skipped:
         missing = ", ".join("uncapped" if np.isinf(cap) else f"{cap:,.2f}" for cap in skipped)
         st.warning(f"Partial frontier. The solver reached its time limit. Unfinished risk budgets include {missing}. "
-                   "Only completed portfolios are shown.")
+                   "Inspect each point for solver status.")
 
     risks = np.array([point.standard_deviation for point in points])
     profits = np.array([point.expected_profit for point in points])
@@ -42,9 +42,9 @@ def plot_frontier(basis, market, moments, limits, current):
                    "Straight lines connect the sampled portfolios as a visual guide.")
     fig.add_scatter(x=risks, y=profits, mode="lines+markers", name="Sampled frontier" if market.quantity_step else "Efficient frontier",
                     line=dict(color="#0d9488", shape="linear", width=2),
-                    marker=dict(size=9, color="#0d9488"),
-                    hovertemplate="Standard deviation %{x:,.2f}<br>Expected profit %{y:,.2f}<extra></extra>")
-    if np.inf not in skipped:
+                    marker=dict(size=9, color="#0d9488"), text=[p.status.value for p in points],
+                    hovertemplate="%{text}<br>Standard deviation %{x:,.2f}<br>Expected profit %{y:,.2f}<extra></extra>")
+    if np.inf not in skipped and points[-1].optimal:
         fig.add_scatter(x=[risks[-1]], y=[profits[-1]], mode="markers", name="No risk cap",
                         marker=dict(symbol="diamond", size=16, color="#a478ed"))
 
@@ -72,6 +72,7 @@ def plot_frontier(basis, market, moments, limits, current):
     left.metric("Inspected risk", f"{risks[index]:,.2f}")
     middle.metric("Inspected expected profit", f"{profits[index]:,.2f}")
     selected = points[index]
+    st.caption(f"Inspected portfolio · {selected.status.value}")
     if market.quantity_step:
         right.metric("Inspected maximum loss", f"{selected.max_loss:,.2f}")
     else:
@@ -79,12 +80,12 @@ def plot_frontier(basis, market, moments, limits, current):
         right.metric("Profit per extra $1 of risk", "—" if slope is None else f"${slope:.3f}",
                      help="Local change in optimal expected profit as you raise the risk limit. Beyond the uncapped optimum it is zero.")
 
-    prices = np.r_[0., basis.strikes, 1.2 * basis.maximum_strike]
+    prices = np.r_[0., basis.knots, 1.2 * basis.maximum_strike]
     heights = basis.payoff(prices, selected.weights)
     shape = go.Figure()
     shape.add_scatter(x=prices, y=heights - selected.costs.net, name="P&L", line=dict(color="#3284ef"))
-    shape.add_scatter(x=prices, y=heights, name="Gross payoff", line=dict(color="#0d9488", dash="dash"))
+    shape.add_scatter(x=prices, y=heights, name="Payoff after delivery", line=dict(color="#0d9488", dash="dash"))
     shape.update_layout(xaxis_title="Price at expiry", yaxis_title="Inspected portfolio", height=330,
                         legend=dict(orientation="h"), margin=dict(t=10, b=35))
     st.plotly_chart(shape, width="stretch")
-    st.caption("The payoff continues linearly beyond the final strike. Inspecting a point leaves your selected trades unchanged.")
+    st.caption("The payoff continues linearly beyond the final breakpoint. Inspecting a point leaves your selected trades unchanged.")

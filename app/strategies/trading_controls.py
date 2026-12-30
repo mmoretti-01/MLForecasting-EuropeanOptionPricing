@@ -23,7 +23,7 @@ def trading_controls(prefix="fem", historical=False):
     max_std = None
     if limit_risk:
         max_std = st.number_input("Max P&L standard deviation at expiry", min_value=0.0, value=st.session_state.get(f"{prefix}_std", 500.0),
-                                  step=50.0, key=f"{prefix}_std_input", help="In the same currency as profit. Zero selects no trade.")
+                                  step=50.0, key=f"{prefix}_std_input", help="In the same currency as profit. Zero requires constant P&L under the forecast.")
         st.session_state[f"{prefix}_std"] = max_std
 
     max_spot = None

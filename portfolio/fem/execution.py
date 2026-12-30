@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .settlement import daily_expiry
+
 
 @dataclass(frozen=True)
 class EntryCosts:
@@ -75,6 +77,7 @@ class MarketQuotes:
     quantity_step: float = 0.
     cap_entry_fee: bool = False
     spot_fee_rate: float = 0.
+    delivery: bool | None = None
 
     def __post_init__(self):
         if not np.isfinite(self.quantity_step) or self.quantity_step < 0:
@@ -98,7 +101,7 @@ class MarketQuotes:
         calls = InstrumentQuotes.from_chain(chain.calls, chain.strikes, index_price)
         puts = InstrumentQuotes.from_chain(chain.puts, chain.strikes, index_price)
         return cls(calls, puts, index_price, fee, strikes=chain.strikes, quantity_step=quantity_step,
-                   cap_entry_fee=fee_rate is not None, spot_fee_rate=spot_fee_rate)
+                   cap_entry_fee=fee_rate is not None, spot_fee_rate=spot_fee_rate, delivery=not daily_expiry(chain.expiry))
 
     def valid_quantities(self, quantities):
         if not self.quantity_step:
@@ -122,6 +125,8 @@ class MarketQuotes:
         return buys, sales
 
     def check_grid(self, basis):
+        if self.delivery is not None and self.delivery != basis.delivery:
+            raise ValueError("Use PayoffBasis.from_chain(chain) to match the applicable delivery charges.")
         if self.strikes is not None and not np.array_equal(self.strikes, basis.strikes):
             raise ValueError("The payoff grid must match the option chain strikes.")
 

@@ -35,7 +35,7 @@ def profit_sensitivities(basis, forecast: LognormalForecast, weights) -> ProfitS
     slopes = np.r_[-w[0], np.diff(w[1:-1]) / basis.widths, w[-1]]
     q = np.diff(slopes)
     root_t = np.sqrt(forecast.years)
-    d1 = np.log(m / basis.strikes) / (sigma * root_t) + 0.5 * sigma * root_t
+    d1 = np.log(m / basis.knots) / (sigma * root_t) + 0.5 * sigma * root_t
     d2 = d1 - sigma * root_t
     density = np.exp(-0.5 * d1**2) / np.sqrt(2 * np.pi)
 

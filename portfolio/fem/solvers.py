@@ -2,13 +2,20 @@
 
 from dataclasses import replace
 from time import monotonic
+from enum import Enum
 
 import clarabel
 import numpy as np
 from scipy.optimize import linprog
-from scipy.sparse import csc_matrix, eye, vstack
+from scipy.sparse import csc_matrix, eye, hstack, vstack
 
 from .constraints import PortfolioProblem
+
+
+class SolverStatus(str, Enum):
+    OPTIMAL = "Optimal"
+    APPROXIMATE = "Approximately optimal"
+    FEASIBLE = "Feasible, optimality unproven"
 
 
 class SolverTimeout(ValueError):
@@ -19,19 +26,47 @@ class SolverTimeout(ValueError):
         self.candidate = candidate
 
 
+def one_side_per_option(problem):
+    """A risk cap could reward fictitious fees on offsetting buys and sells."""
+    m = len(problem.covariance)
+    n = (len(problem.upper) - m) // 2
+    buys, sales = np.split(problem.upper[m:], 2)
+    active = np.flatnonzero((buys[:-1] > 0) & (sales[:-1] > 0))
+    k = len(active)
+    if not k:
+        return problem
+    if not np.isfinite(buys[active] + sales[active]).all():
+        raise ValueError("Delivery fees with a risk limit require finite option sizes.")
+
+    # A binary switch permits either buys <= ask_size * y or sales <= bid_size * (1-y).
+    rows = np.arange(k)
+    sides = np.zeros((2*k, len(problem.upper) + k))
+    sides[rows, m + active] = sides[k + rows, m + n + active] = 1
+    switches = len(problem.upper) + rows
+    sides[rows, switches] = -buys[active]
+    sides[k + rows, switches] = sales[active]
+    zeros = np.zeros(k)
+    replication = hstack([problem.replication, np.zeros((m, k))], format="csr")
+    return replace(problem, objective=np.r_[problem.objective, zeros], replication=replication,
+                   A=np.vstack([np.pad(problem.A, ((0, 0), (0, k))), sides]), b=np.r_[problem.b, zeros, sales[active]],
+                   lower=np.r_[problem.lower, zeros], upper=np.r_[problem.upper, np.ones(k)], steps=np.r_[problem.steps, np.ones(k)])
+
+
 def solve(problem: PortfolioProblem, time_limit=10):
-    """Return the full solution in original units and the variance multiplier, if defined."""
+    """Return trade variables, variance multiplier (when defined) and solver status."""
     if problem.max_std is not None and (problem.max_std < 0 or problem.covariance is None):
         raise ValueError("A risk limit requires a nonnegative cap and a covariance matrix.")
+    if problem.delivery and problem.max_std is not None:
+        problem = one_side_per_option(problem)
     if problem.steps.any():
         cuts = []
         if problem.max_std is not None:
             continuous = risk_solver(replace(problem, steps=np.zeros_like(problem.steps)))
             _seed_cut(continuous, problem.covariance, problem.max_std, cuts)
-        return _linear_solution(problem, cuts, time_limit), None
+        return _linear_solution(problem, cuts, time_limit), None, SolverStatus.OPTIMAL
     if problem.max_std is not None:
         return risk_solver(problem)(problem.max_std)
-    return _linear_solution(problem), 0.0
+    return _linear_solution(problem), 0.0, SolverStatus.OPTIMAL
 
 
 def _risk_tangent(covariance, z):
@@ -48,7 +83,7 @@ def _risk_tangent(covariance, z):
 def _seed_cut(continuous, covariance, cap, cuts):
     """Start the lot search near the continuous risk boundary."""
     try:
-        z, _ = continuous(cap)
+        z, _, _ = continuous(cap)
     except ValueError:
         return  # Optional. The integer solver can generate its own cuts.
     risk, cut = _risk_tangent(covariance, z)
@@ -101,7 +136,7 @@ def _linear_solution(problem, cuts=None, time_limit=10):
                 A = np.vstack([A, cut * scale])
                 b = np.r_[b, problem.max_std]
                 continue
-        if result.success and (not quick or result.mip_gap == 0):
+        if result.success and (not quick or getattr(result, "mip_gap", None) == 0):
             return z
         if candidate is None or problem.objective @ z < problem.objective @ candidate:
             candidate = z
@@ -112,6 +147,8 @@ def _linear_solution(problem, cuts=None, time_limit=10):
 
 def lot_frontier_solver(problem):
     """Reuse valid risk tangents across caps. Only their right-hand side changes."""
+    if problem.delivery:
+        problem = one_side_per_option(problem)
     cuts = []
     continuous = risk_solver(replace(problem, steps=np.zeros_like(problem.steps)))
     deadline = monotonic() + 30  # Bound the whole sweep even when 21 samples are requested.
@@ -121,7 +158,7 @@ def lot_frontier_solver(problem):
             raise SolverTimeout("Frontier time limit reached.")
         _seed_cut(continuous, problem.covariance, cap, cuts)
         remaining = min(10, deadline - monotonic())
-        return _linear_solution(replace(problem, max_std=cap), cuts, remaining), None
+        return _linear_solution(replace(problem, max_std=cap), cuts, remaining), None, SolverStatus.OPTIMAL
 
     return solve_cap
 
@@ -160,6 +197,7 @@ def risk_solver(problem):
 
         # Convert the multiplier for standard deviation to one for variance.
         multiplier = result.z[-m-1] / (2 * max_std) if max_std > 0 else None
-        return np.asarray(result.x), multiplier
+        status = SolverStatus.OPTIMAL if result.status == clarabel.SolverStatus.Solved else SolverStatus.APPROXIMATE
+        return np.asarray(result.x), multiplier, status
 
     return solve_cap

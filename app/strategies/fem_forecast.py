@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from forecasting.storage import load_forecast
-from portfolio.forecasts import LognormalForecast
+from portfolio.forecasts import physical_forecast
 from .fem_configs import configured_predictions
 
 
@@ -70,18 +70,14 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
 def price_forecast(choice, spot, years, forward, market_vol):
     if choice.price_source == "Manual":
         mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=float(forward or spot))
-    elif choice.simple_return is not None:
-        mean = spot * (1 + choice.simple_return)
     else:
         mean = forward
 
     if choice.vol_source == "Manual":
         volatility = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
-    elif choice.period_volatility is not None:
-        volatility = choice.period_volatility / np.sqrt(years)
     else:
         volatility = market_vol
-    return LognormalForecast(mean, volatility, years)
+    return physical_forecast(spot, years, mean, volatility, choice.simple_return, choice.period_volatility)
 
 
 def expiry_duration(days):

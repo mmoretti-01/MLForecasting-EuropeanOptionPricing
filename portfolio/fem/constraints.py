@@ -31,6 +31,7 @@ class PortfolioProblem:
     steps: np.ndarray
     covariance: np.ndarray | None
     max_std: float | None
+    delivery: bool = False
 
 
 def build_problem(basis: PayoffBasis, market: MarketQuotes, forecast: ForecastMoments, limits: TradingLimits):
@@ -43,7 +44,7 @@ def build_problem(basis: PayoffBasis, market: MarketQuotes, forecast: ForecastMo
         raise ValueError("Trading limits must be nonnegative.")
 
     # Match payoff heights and both exterior slopes.
-    replication = hstack([eye(m), -basis.A, basis.A], format="csr")
+    replication = hstack([eye(m), -basis.A + basis.fees, basis.A + basis.fees], format="csr")
     buy, sell = market.execution_prices()
     if buy.shape != (n,) or not np.isfinite(market.spot) or market.spot <= 0:
         raise ValueError("Provide quotes for each strike and a positive spot price.")
@@ -67,7 +68,7 @@ def build_problem(basis: PayoffBasis, market: MarketQuotes, forecast: ForecastMo
     cost = np.r_[np.zeros(m), buy, -sell]
     objective = np.r_[-forecast.g, buy, -sell]
 
-    # Maximum loss before delivery fees at every strike and at zero.
+    # Net loss at every strike, fee breakpoint and zero.
     weights = np.eye(m, len(cost))
     at_zero = weights[1] + basis.minimum_strike * weights[0]
     losses = cost - np.vstack([weights[1:-1], at_zero])
@@ -88,4 +89,4 @@ def build_problem(basis: PayoffBasis, market: MarketQuotes, forecast: ForecastMo
         b = np.r_[b, limits.max_spot]
 
     # The risk cap acts on the weights alone: w.T @ covariance @ w <= max_std**2.
-    return PortfolioProblem(objective, replication, A, b, lower, upper, steps, forecast.covariance, limits.max_std)
+    return PortfolioProblem(objective, replication, A, b, lower, upper, steps, forecast.covariance, limits.max_std, basis.delivery)

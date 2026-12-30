@@ -5,6 +5,19 @@ from dataclasses import dataclass
 import numpy as np
 
 
+DELIVERY_RATE = 0.00015
+PREMIUM_CAP = 0.125
+
+
+def daily_expiry(expiry):
+    """Historical approximation for BTC and ETH inverse options."""
+    return expiry.weekday() != 4
+
+
+def delivery_charge(price, intrinsic):
+    return np.minimum(DELIVERY_RATE * price, PREMIUM_CAP * intrinsic)
+
+
 @dataclass(frozen=True)
 class Settlement:
     price: float
@@ -22,7 +35,7 @@ def settle(strikes, portfolio, price, daily):
     payoff = portfolio.calls @ calls + portfolio.puts @ puts + portfolio.spot * price
 
     def fee(q, intrinsic):
-        return np.abs(q) @ np.minimum(0.00015 * price, 0.125 * intrinsic)
+        return np.abs(q) @ delivery_charge(price, intrinsic)
 
     delivery = 0.0 if daily else fee(portfolio.calls, calls) + fee(portfolio.puts, puts)
     return Settlement(price, payoff - portfolio.costs.net, delivery)

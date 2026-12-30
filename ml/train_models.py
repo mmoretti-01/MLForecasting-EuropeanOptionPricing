@@ -14,8 +14,7 @@ from ml.settings import ForecastSettings, ModelSettings, ValidationSettings, war
 from ml.tasks.kou import KOU_FEATURES, KOU_TARGETS, predict_kou_parameters, train_kou_parameters
 
 
-def run_forecast(config, market, observation, expiry, progress_callback=None, include_actual=True):
-    """Evaluate the saved configuration and refit at the selected observation."""
+def forecast_settings(config, market, observation, expiry):
     if config.interval != market.interval or config.ticker not in market.tickers:
         raise ValueError(f"Open an archive containing {config.ticker} at {config.interval}.")
     bar = pd.Timedelta(minutes=interval_to_minutes(config.interval))
@@ -23,9 +22,26 @@ def run_forecast(config, market, observation, expiry, progress_callback=None, in
     horizon, remainder = divmod(duration, bar)
     if horizon <= 0 or remainder:
         raise ValueError("The forecast period must span a whole number of candles.")
-    validation = config.validation
-    validation.check_windows(duration.days + 1)
-    return train_models(market, config.settings(int(horizon)), validation, config.models, progress_callback,
+    config.validation.check_windows(duration.days + 1)
+    return config.settings(int(horizon))
+
+
+def predict_selected(config, market, observation, expiry):
+    """Refit one fixed model at entry with the same history and label cutoff as evaluation."""
+    settings = forecast_settings(config, market, observation, expiry)
+    rows = history_rows(market, settings, config.validation, observation)
+    features = prepare_features(market, settings, rows)
+    forecaster = Forecaster(market, settings, config.models, features)
+    result = forecaster.predict(observation, config.validation, config.selected_model)
+    if config.selected_model not in result.predictions:
+        raise ValueError(f"No valid forecast from {config.selected_model}.")
+    return result.predictions[config.selected_model]
+
+
+def run_forecast(config, market, observation, expiry, progress_callback=None, include_actual=True):
+    """Evaluate the saved configuration and refit at the selected observation."""
+    settings = forecast_settings(config, market, observation, expiry)
+    return train_models(market, settings, config.validation, config.models, progress_callback,
                         origin=observation, include_actual=include_actual)
 
 

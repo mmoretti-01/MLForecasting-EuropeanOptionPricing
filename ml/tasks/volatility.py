@@ -66,16 +66,21 @@ def score_variance_forecast(actual_variance, predicted_variance):
     return mae, qlike, predicted_volatility
 
 
-def predict_variances(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context):
-    forecasts = {
-        "Persistence": np.maximum(test["past_realized_volatility"].to_numpy() ** 2, 1e-16),
-        "EWMA": np.maximum(ewma_variance_forecast(test, horizon), 1e-16),
-        "GARCH": garch_variance_forecast(train, test, context, horizon),
-    }
-    if forecasts["GARCH"] is None:
-        del forecasts["GARCH"]
-    if har_features:
+def predict_variances(train, test, features, target, model_names, tree_max_depth, har_features, horizon, context, selected=None):
+    forecasts = {}
+    if selected in (None, "persistence"):
+        forecasts["Persistence"] = np.maximum(test["past_realized_volatility"].to_numpy() ** 2, 1e-16)
+    if selected in (None, "ewma"):
+        forecasts["EWMA"] = np.maximum(ewma_variance_forecast(test, horizon), 1e-16)
+    if selected in (None, "garch"):
+        garch = garch_variance_forecast(train, test, context, horizon)
+        if garch is not None:
+            forecasts["GARCH"] = garch
+    if har_features and selected in (None, "har-rv"):
         forecasts["HAR-RV"] = har_variance_forecast(train, test, target, har_features)
+    if not model_names:
+        return forecasts
+
     transformed_train = train.copy()
     transformed_train[target] = np.log(np.maximum(train[target].to_numpy() ** 2, 1e-16))
     model_predictions = fit_models(transformed_train, test, features, target, model_names, "volatility", tree_max_depth)

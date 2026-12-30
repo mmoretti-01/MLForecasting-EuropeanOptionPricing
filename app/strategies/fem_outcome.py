@@ -26,15 +26,14 @@ def historical_outcome(setup, result):
         return None
 
     # Deribit BTC and ETH daily expiries are exempt from the delivery fee.
-    daily = expiry.weekday() != 4
-    outcome = settle(setup.basis.strikes, result, price, daily)
+    outcome = settle(setup.basis.strikes, result, price, daily=not setup.basis.delivery)
     left, expected, realised, right = st.columns(4)
     left.metric("Deribit delivery price" if official else "Expiry price (proxy)", f"${price:,.2f}")
-    expected.metric("Expected P&L before delivery", f"${result.expected_profit:,.2f}")
+    expected.metric("Expected net P&L", f"${result.expected_profit:,.2f}")
     realised.metric("Expiry P&L before delivery", f"${outcome.profit_before_delivery:,.2f}")
     right.metric("Net realised P&L" if official else "Estimated net P&L", f"${outcome.profit:,.2f}")
     if not official:
         st.caption(f"Using the Binance {coin}USDT close at expiry as a USD proxy. Update delivery prices under Archive → Options for official settlement.")
     st.caption(f"Estimated delivery fee {outcome.delivery_fee:,.2f} USD. "
-               "Friday expiries use the standard fee, other days are assumed exempt. Forecasts and risk limits exclude this fee.")
+               "Friday expiries use the standard fee, other days are assumed exempt.")
     return outcome

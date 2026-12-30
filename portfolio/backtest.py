@@ -8,10 +8,10 @@ import pandas as pd
 from data.option_data import OptionChain
 from ml.config import ForecastConfig
 from ml.datasets.features import ewma_variance
-from ml.train_models import run_forecast
+from ml.train_models import predict_selected
 from portfolio.fem import ForecastMoments, MarketQuotes, PayoffBasis, TradingLimits, optimise
-from portfolio.fem.settlement import settle
-from portfolio.forecasts import LognormalForecast
+from portfolio.fem.settlement import daily_expiry, settle
+from portfolio.forecasts import physical_forecast
 
 
 @dataclass(frozen=True)
@@ -34,14 +34,6 @@ class BacktestSettings:
             raise ValueError("No expiry within the selected range.")
         target = entry + self.preferred * day
         return min(candidates, key=lambda t: (abs(t - target), t))
-
-
-def prediction(config, market, chain):
-    run = run_forecast(config, market, chain.timestamp, chain.expiry, include_actual=False)
-    values = run.latest_forecast.predictions
-    if config.selected_model not in values:
-        raise ValueError(f"No valid forecast from {config.selected_model}.")
-    return values[config.selected_model]
 
 
 def historical_volatility(model, market, ticker, chain):
@@ -70,7 +62,7 @@ def no_trade_reason(basis, quotes, moments, limits):
             return "With continuous sizing, expected P&L becomes positive only after removing fees."
     except ValueError:
         return "No trade. Could not evaluate relaxed limits."
-    return "No positive edge at these quotes and limits even without fees or lot steps."
+    return "No positive edge at these quotes and limits even without entry fees or lot steps."
 
 
 def construct_portfolio(chain, market, ticker, settings):
@@ -78,22 +70,19 @@ def construct_portfolio(chain, market, ticker, settings):
     if not entry or entry[0] != chain.timestamp:
         raise ValueError(f"No exact {ticker} close at entry.")
     spot = entry[1]
-    basis = PayoffBasis.from_strikes(chain.strikes)
+    basis = PayoffBasis.from_chain(chain)
     quotes = MarketQuotes.from_chain(chain, spot, settings.fee, settings.step, settings.fee_rate, settings.spot_fee_rate)
     years = chain.time_to_expiry / pd.Timedelta(days=365)
-    mean = chain.forward
-    if settings.returns:
-        mean = spot * (1 + prediction(settings.returns, market, chain))
+    expected_return = predict_selected(settings.returns, market, chain.timestamp, chain.expiry) if settings.returns else None
+    period_volatility = annual_volatility = None
     if settings.volatility in ("persistence", "ewma"):
-        volatility = historical_volatility(settings.volatility, market, ticker, chain) / np.sqrt(years)
+        period_volatility = historical_volatility(settings.volatility, market, ticker, chain)
     elif settings.volatility:
-        volatility = prediction(settings.volatility, market, chain) / np.sqrt(years)
+        period_volatility = predict_selected(settings.volatility, market, chain.timestamp, chain.expiry)
     else:
         implied = chain.forward_and_atm_iv()
-        volatility = implied[1] if implied else None
-    if not mean or not volatility or min(mean, volatility) <= 0 or not np.isfinite([mean, volatility]).all():
-        raise ValueError("Missing or invalid terminal mean or volatility.")
-    forecast = LognormalForecast(mean, volatility, years)
+        annual_volatility = implied[1] if implied else None
+    forecast = physical_forecast(spot, years, chain.forward, annual_volatility, expected_return, period_volatility)
     moments = ForecastMoments.from_forecast(basis, forecast)
     result = optimise(basis, quotes, moments, settings.limits)
     reason = None if result.quantities.any() else no_trade_reason(basis, quotes, moments, settings.limits)
@@ -117,6 +106,7 @@ def run_backtest(archive, market, settings, progress=None):
                 raise ValueError("Awaiting expiry.")
             chain = OptionChain(entry, expiry, quotes[quotes.expiration == expiry])
             result, reason = construct_portfolio(chain, market, ticker, settings)
+            row["Solver"] = result.status.value
             row["Expected"] = result.expected_profit
             row["Entry cost"] = result.costs.net
             row["Entry fees"] = result.costs.fees
@@ -135,7 +125,7 @@ def run_backtest(archive, market, settings, progress=None):
                 if not close or close[0] != expiry:
                     raise ValueError("No settlement price or exact expiry close.")
                 price, source = close[1], "Binance proxy"
-            outcome = settle(chain.strikes, result, price, daily=expiry.weekday() != 4)
+            outcome = settle(chain.strikes, result, price, daily=daily_expiry(expiry))
             row.update({"Status": "Settled", "Source": source, "Settlement": price, "Realised": outcome.profit_before_delivery,
                         "Delivery fee": outcome.delivery_fee, "Net": outcome.profit})
         except (ValueError, OSError, RuntimeError) as error:

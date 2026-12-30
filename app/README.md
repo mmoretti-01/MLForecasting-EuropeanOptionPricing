@@ -55,8 +55,7 @@ liquidation, spot spreads and exit fees. All legs use one expiry price.
 Simulation uses Black–Scholes call and put premiums with an optional spread,
 fixed entry fee and per-type size limit. A forecast matching the simulated
 market gives zero expected profit before costs. Historical quotes can differ
-from a single lognormal market curve. The unit hat chart uses call midpoints
-only as a benchmark. Actual purchases use asks and sales use bids.
+from a single lognormal market curve. Purchases use asks and sales use bids.
 
 ### Forecast moments in the FEM playground
 
@@ -95,16 +94,17 @@ confidence level does not change the optimiser.
 
 Under **Portfolio construction**, enable **Limit P&L standard deviation**
 to cap forecast risk at expiry. The limit defaults to 500 when enabled.
-Zero selects no trade. Continuous portfolios use a second-order cone for
+Zero requires constant P&L under the forecast. Continuous portfolios use a second-order cone for
 the risk limit. Discrete option lots use successive linear risk constraints
 while the spot position stays continuous.
 
 For discrete lots, **Portfolio search time (seconds)** sets a 10, 30 or
 60 second search budget. If the search times out, the playground can show
-a **Feasible portfolio** after checking the final trades against your limits.
+a **Feasible, optimality unproven** result after checking the final trades against your limits.
 Its expected profit may be below the optimum. Increase the search time to
 try again. Backtests still skip timed-out solves and the frontier flags
-unfinished samples.
+unfinished samples. **Approximately optimal** means the cone solver returned
+a reduced-accuracy solution. **Optimal** means solved to normal tolerances.
 
 Open **Efficient frontier** to compare expected profit after costs with
 P&L standard deviation. Previewing a different risk level leaves the
@@ -163,7 +163,7 @@ is an editable assumption across dates. Choose fixed USD per option to disable t
 ```python
 from portfolio.fem import MarketQuotes, PayoffBasis
 
-basis = PayoffBasis.from_strikes(chain.strikes)
+basis = PayoffBasis.from_chain(chain)  # strikes are traded, knots include fee breakpoints
 market = MarketQuotes.from_chain(chain, index_price, fee_rate=0.0003)
 ```
 
@@ -256,12 +256,12 @@ for the selected coin from the earliest saved observation. Strategy reads
 these locally after constructing the portfolio. When unavailable it labels
 the Binance close at the exact expiry timestamp as a USD proxy.
 
-The P&L curve includes net entry costs. The historical marker also deducts
+The P&L curve and historical marker both include entry costs and
 an estimated [delivery fee](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees)
 on each net call and put position. Friday expiries assume 0.015% of settlement
 capped at 12.5% of intrinsic value. Other expiries assume daily exemption.
 This approximation does not reconstruct historical fee schedules. The
-optimiser, expected P&L and risk limits exclude delivery fees.
+optimiser, expected P&L and risk limits include delivery fees.
 
 ### Backtesting
 
@@ -270,10 +270,12 @@ limits. The preferred expiry defaults to 14 days. Each observation uses
 the closest eligible expiry from 11 through 18 days, with earlier dates
 winning ties. To require one exact expiry set all three inputs equal.
 The actual expiry determines each forecast horizon. Saved models use the
-same walk-forward procedure as Strategy, including the final refit.
+same entry-time refit as Strategy. Both use only the selected model and
+preserve the training window and completed-label cutoff. Forecasting
+still runs all evaluation folds and model comparisons.
 
 **Run backtest** evaluates the local snapshots in chronological order.
-The comparison uses P&L before delivery fees. The cumulative chart and
+The comparison uses net P&L after delivery fees. The cumulative chart and
 maximum drawdown use net results at settlement, starting at zero. They
 cannot show losses between entry and expiry. Each portfolio receives
 the same limits even when a wider expiry range allows overlap. Skipped
