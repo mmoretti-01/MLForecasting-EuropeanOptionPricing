@@ -24,6 +24,7 @@ class ValidationResult:
     training_rows: int
     test_rows: int
     scores: dict[str, float]
+    non_overlapping: int
 
 
 @dataclass
@@ -39,6 +40,7 @@ class FinalTestResult:
     spot_prices: list[float]
     timestamps: list[pd.Timestamp]
     horizon_days: float
+    non_overlapping: int
     last_forecast: ForecastResult | None = None
 
 
@@ -54,3 +56,12 @@ class WalkForwardResult:
     latest_forecast: ForecastResult | None = None
     kou_boundary_counts: dict[str, int] | None = None
     kou_window_count: int | None = None
+
+    @property
+    def garch_failed(self):
+        if self.settings.task != "volatility":
+            return False
+        scores = [fold.scores for fold in self.validation_folds] + [self.final_test.scores]
+        if any("GARCH · MAE" not in score for score in scores):
+            return True
+        return self.latest_forecast is not None and "garch" not in self.latest_forecast.predictions

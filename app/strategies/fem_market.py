@@ -24,6 +24,8 @@ class MarketSetup:
     forward: float | None
     benchmark: LognormalForecast | None
     forecast: LognormalForecast
+    coin: str | None = None
+    expiry: pd.Timestamp | None = None
 
 
 def market_setup():
@@ -37,7 +39,7 @@ def market_setup():
 
 def entry_fee():
     return st.sidebar.number_input("Entry fee per call", min_value=0.0, value=0.0, step=0.01,
-                                   help="USD per call on purchases and sales after netting by strike.")
+                                   help="USD per call bought or sold after netting by strike. Exclude delivery fees here. Historical outcomes estimate those separately.")
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -109,7 +111,7 @@ def historical_market(default_coin):
     step = st.sidebar.number_input("Call quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1.0,
                                    step=0.1, format="%.4f", key=f"lot_{coin}", help="Assumed order step for purchases and sales. Check the historical contract rules.")
     market = MarketQuotes.from_chain(chain, spot, fee, step)
-    return MarketSetup(basis, market, spot, forward, benchmark, forecast)
+    return MarketSetup(basis, market, spot, forward, benchmark, forecast, coin, expiry)
 
 
 def simulated_market():

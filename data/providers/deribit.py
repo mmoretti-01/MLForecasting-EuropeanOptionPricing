@@ -62,3 +62,18 @@ def fetch_btc_trades(day):
     trades["trade_utc"] = pd.to_datetime(trades["timestamp"], unit="ms", utc=True)
     trades["option_type"] = trades.instrument_name.str[-1].map({"C": "call", "P": "put"})
     return trades.drop_duplicates(["instrument_name", "trade_id"])
+
+
+def fetch_delivery_prices(coin, start, end):
+    """Deribit gives one USD delivery price per date for the selected index."""
+    prices = {}
+    while start < end:
+        stop = min(start + pd.Timedelta(days=900), end)
+        result = public_data("get_delivery_prices", index_name=f"{coin.lower()}_usd", count=1000,
+                             start_timestamp=int(start.timestamp() * 1000), end_timestamp=int(stop.timestamp() * 1000))
+        for row in result["data"]:
+            price = float(row["delivery_price"])
+            if 0 < price < float("inf"):
+                prices[row["date"]] = price
+        start = stop
+    return prices

@@ -1,4 +1,5 @@
 clarabel
+exchange-calendars>=4.8
 matplotlib
 numpy
 plotly

@@ -24,6 +24,11 @@ class ValidationSettings:
     training_days: int | None = None
     mode: str = "expanding"
 
+    def check_windows(self, minimum):
+        windows = (self.training_days, self.test_days, self.final_test_days)
+        if any(days is not None and days < minimum for days in windows):
+            raise ValueError(f"This horizon needs at least {minimum} days per window. Choose a shorter horizon or another configuration.")
+
     @property
     def evaluation_days(self):
         return self.validation_folds * self.test_days + self.final_test_days
@@ -33,3 +38,8 @@ class ValidationSettings:
 class ModelSettings:
     names: tuple[str, ...] = ("decision_tree",)
     tree_max_depth: int = 3
+
+def warmup_bars(task, lookback, horizon, har_days, bars_per_day):
+    if task == "volatility":
+        return max(lookback, horizon, max(har_days, default=0) * bars_per_day)
+    return lookback

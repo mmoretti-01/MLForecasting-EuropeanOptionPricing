@@ -79,6 +79,8 @@ def render_ml_results(results: WalkForwardResult):
     task = results.settings.task
     final_test = results.final_test
     final_scores = final_test.scores
+    if results.garch_failed:
+        st.warning("GARCH did not converge on at least one fit. Failed fits and incomplete validation averages are omitted.")
     if task != "kou_parameters" and results.latest_forecast:
         show_origin_forecast(task, results.latest_forecast)
     if task == "kou_parameters":
@@ -132,10 +134,12 @@ def render_ml_results(results: WalkForwardResult):
         f"Final test window: {test_start:%Y-%m-%d %H:%M} to {test_end:%Y-%m-%d %H:%M} UTC "
         f"({final_test.requested_days} requested days)"
     )
-    detail_columns = st.columns(2)
+    detail_columns = st.columns(3)
     detail_columns[0].metric("Training rows", f"{final_test.training_rows:,}")
     detail_columns[1].metric("Test rows", f"{final_test.test_rows:,}")
 
+    detail_columns[2].metric("Non-overlapping windows", f"{final_test.non_overlapping:,}",
+                             help="How many forecast periods fit without overlap. Scores use every test row.")
     if task == "kou_parameters":
         forecast = final_test.last_forecast
         forecast_rows = []
@@ -156,6 +160,7 @@ def render_ml_results(results: WalkForwardResult):
                 "Test window": f"{fold.test_start:%b %d}–{fold.test_end:%b %d, %Y}",
                 "Train rows": f"{fold.training_rows:,}",
                 "Test rows": f"{fold.test_rows:,}",
+                "Non-overlapping": fold.non_overlapping,
             }
             row.update({compact_metric_name(name): format_score(task, name, value) for name, value in fold.scores.items()})
             fold_rows.append(row)
@@ -167,6 +172,7 @@ def render_ml_results(results: WalkForwardResult):
             "Test window": f"{test_start:%b %d}–{test_end:%b %d, %Y}",
             "Train rows": f"{final_test.training_rows:,}",
             "Test rows": f"{final_test.test_rows:,}",
+            "Non-overlapping": final_test.non_overlapping,
         }
         final_row.update({compact_metric_name(name): format_score(task, name, value) for name, value in final_scores.items()})
         fold_rows.append(final_row)
@@ -175,6 +181,8 @@ def render_ml_results(results: WalkForwardResult):
 
 def render_volatility_comparison(results):
     st.subheader("Realized volatility model comparison")
+    if any(result.garch_failed for result in results.values()):
+        st.warning("Some GARCH fits did not converge. Failed fits and incomplete validation averages are omitted.")
     st.caption("MAE is measured in volatility units. QLIKE scores variance forecasts. Lower is better for both metrics.")
     st.caption("Within each horizon, every model uses identical walk-forward folds and final test dates. Each horizon has its own forecast origins so its outcomes are fully observed.")
     for section, score_key in (("Average validation scores", "validation_average"), ("Final holdout scores", "final_test")):
@@ -207,5 +215,7 @@ def render_volatility_comparison(results):
         st.markdown(f"**{section}**")
         table = pd.DataFrame(list(rows.values()))
         st.dataframe(table.style.apply(highlight_best_and_worst, axis=1), hide_index=True, width="stretch")
+    st.dataframe([{"Horizon": label, "Test rows": run.final_test.test_rows, "Non-overlapping": run.final_test.non_overlapping}
+                  for label, run in results.items()], hide_index=True)
     holdout_windows = ", ".join(f"{horizon}: {result.final_test.test_start:%Y-%m-%d}–{result.final_test.test_end:%Y-%m-%d} UTC" for horizon, result in results.items())
     st.caption(f"Final holdout windows by horizon · {holdout_windows}")

@@ -11,7 +11,7 @@ import requests
 
 from data.time_utils import days_to_bars, interval_to_minutes
 from data.providers.yahoo import INFORMATION as OHLCV
-from data.archive.merge import update_history
+from data.archive.merge import save_candles, update_history
 from data.market_data import MarketData
 
 
@@ -67,7 +67,7 @@ def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=73
                 params = {"symbol": ticker, "interval": interval, "startTime": next_start_ms, "endTime": end_ms, "limit": 1000}
                 page = fetch_klines(session, params)
                 if not page:
-                    break
+                    raise ValueError(f"Download stopped early for {ticker}. Existing archive preserved.")
 
                 rows.extend(page)
                 ticker_pages += 1
@@ -92,10 +92,7 @@ def export_crypto_price_array(tickers=("BTCUSDT", "ETHUSDT", "BNBUSDT"), days=73
         aligned = histories[ticker].reindex(timestamps)
         data[stock_index] = aligned.to_numpy(dtype=float).T
 
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(output, data=data, tickers=np.asarray(tickers), information=np.asarray(INFORMATION), timestamps=np.asarray([timestamp.isoformat() for timestamp in timestamps]), interval=np.asarray(interval))
-    print(f"Saved crypto array with shape {data.shape} to {output}")
+    save_candles(output, data, tickers, INFORMATION, [t.isoformat() for t in timestamps], interval)
     return data
 
 

@@ -191,7 +191,10 @@ UTC timestamp, or a saved BTC or ETH option snapshot. A snapshot sets the
 horizon from its expiry. Otherwise choose bars or days. The spot archive
 must cover the origin and enough earlier data for features and training.
 
-The final test ends at the selected origin. Validation folds precede it.
+Stock forecasts count completed regular US trading bars. One trading
+day means a normal session of bars (390 one-minute bars or seven hourly
+bars). Short sessions may carry that horizon into the next session.
+Training and test days count exchange sessions. The final test ends at the selected origin. Validation folds precede it.
 Each fold fits once. Expanding keeps the first training date fixed, while
 rolling keeps the training length fixed. A training example is eligible
 only when its entire outcome is known at fit time.
@@ -218,6 +221,17 @@ The annual volatility input is predicted period realised volatility
 divided by the square root of the horizon in years. This approximates
 the terminal distribution with a lognormal model.
 
+For a chosen origin, feature preparation stops at the observation and
+includes the training, validation and holdout periods plus the required
+lookback. EWMA also uses earlier closes to preserve its initial state.
+Forecasting reads the realised path after prediction. Strategy requests
+only the predictions.
+
+Scores use every eligible forecast. The non-overlapping count shows how
+many forecast intervals fit without sharing returns. It does not imply
+statistical independence. If GARCH fails to converge, its failed fit is
+omitted and its validation average requires every fold to succeed.
+
 ### Reusable forecast configurations
 
 In Forecasting, choose Return or Volatility and **Custom settings**.
@@ -229,5 +243,22 @@ settings only.
 Select a saved configuration in the sidebar for the same ticker, target
 and bar interval. Choose a new origin and horizon, then run the analysis.
 If the saved windows are too short for the horizon, choose a shorter
-horizon or create a new configuration. The FEM Playground still consumes
-completed forecasts from the current session.
+horizon or create a new configuration. In the historical FEM Playground choose **Forecast configuration**
+for expected price, volatility or both. Select the matching configurations
+and click **Run forecast**. Changing trading limits reuses the predictions.
+**Saved forecast** continues to use the latest Forecasting run in this session.
+
+### Historical outcomes
+
+Under **Archive → Options**, use **Update delivery prices** to save
+[Deribit delivery prices](https://docs.deribit.com/api-reference/market-data/public-get_delivery_prices)
+for the selected coin from the earliest saved observation. Strategy reads
+these locally after constructing the portfolio. When unavailable it labels
+the Binance close at the exact expiry timestamp as a USD proxy.
+
+The P&L curve includes net entry costs. The historical marker also deducts
+an estimated [delivery fee](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees)
+on each net call position. Friday expiries assume 0.015% of settlement
+capped at 12.5% of intrinsic value. Other expiries assume daily exemption.
+This approximation does not reconstruct historical fee schedules. The
+optimiser, expected P&L and risk limits exclude delivery fees.

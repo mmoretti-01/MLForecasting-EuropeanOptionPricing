@@ -54,7 +54,6 @@ def render_archive_page():
         st.caption("No archive exists yet for this market.")
 
     if st.button("Save settings and update archive", type="primary", disabled=not tickers):
-        save_archive_settings(market, tickers, days, interval)
         log = StringIO()
         progress_bar = st.progress(0, text="Starting archive update…")
         status = st.empty()
@@ -63,6 +62,7 @@ def render_archive_page():
             update_function = update_crypto_price_array if market == "Crypto" else update_price_array
             with st.spinner(f"Updating {market.lower()} archive…"), redirect_stdout(log), redirect_stderr(log):
                 update_function(tickers=tuple(tickers), days=days, interval=interval, output=archive_file, progress_callback=report_progress)
+            save_archive_settings(market, tickers, days, interval)
             report_progress(1, "Archive updated")
             st.success("Archive settings saved and market data updated.")
             info = read_archive_info(archive_file)

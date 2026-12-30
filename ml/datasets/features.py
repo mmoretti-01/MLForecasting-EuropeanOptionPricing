@@ -23,18 +23,21 @@ def past_har_variance(returns, days, bars_per_day):
     return values
 
 
-def build_past_features(prices, timestamps, target_ticker, related_tickers, window, horizon, interval_minutes, har_windows_days, required=None):
+def ewma_variance(log_returns, bars_per_day):
+    decay = 0.94 ** (1 / bars_per_day)
+    return lfilter([1 - decay], [1, -decay], log_returns**2)
+
+
+def build_past_features(prices, timestamps, target_ticker, related_tickers, window, horizon, interval_minutes, har_windows_days, required=None, bars_per_day=None):
     target_returns = simple_returns(prices[target_ticker])
     log_returns = np.r_[0.0, np.log1p(target_returns)]
-    bars_per_day = days_to_bars(1, interval_minutes)
+    bars_per_day = bars_per_day or days_to_bars(1, interval_minutes)
     frame = pd.DataFrame({"timestamp": timestamps})
     frame["spot_price"] = prices[target_ticker]
     frame["simple_return"] = np.r_[np.nan, target_returns]
 
     if required is None or "ewma_variance" in required:
-        decay = 0.94 ** (1 / bars_per_day)
-        # EWMA updates the previous variance with the latest squared log return.
-        frame["ewma_variance"] = lfilter([1 - decay], [1, -decay], log_returns**2)
+        frame["ewma_variance"] = ewma_variance(log_returns, bars_per_day)
 
     if required is None or "rolling_volatility" in required:
         frame["rolling_volatility"] = np.r_[np.full(window, np.nan), rolling_volatility(target_returns, window)]

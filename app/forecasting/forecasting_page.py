@@ -1,14 +1,16 @@
 """ML controls and walk-forward evaluation display."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import timedelta
 from io import StringIO
 
 import streamlit as st
 
 from data.market_data import MarketData
+from data.time_utils import interval_to_minutes
 from data.providers.binance import DATA_FILE as CRYPTO_DATA_FILE
 from data.providers.yahoo import DATA_FILE as STOCK_DATA_FILE
-from ml.train_models import train_models
+from ml.train_models import run_forecast, train_models
 from ml.evaluation.volatility_comparison import compare_volatility_horizons
 
 from heston_page import render_heston_forecasts
@@ -16,7 +18,6 @@ from common import scaled_progress
 from forecasting.configs import choose_config, save_controls
 from forecasting.controls import forecast_controls
 from forecasting.origin import evaluation_controls, forecast_origin
-from data.time_utils import interval_to_minutes
 from forecasting.results import render_ml_results, render_volatility_comparison
 from forecasting.storage import save_forecast
 
@@ -59,6 +60,9 @@ def render_forecasting_page(market, tickers, archive_info):
                 data = MarketData(data_file)
                 if task == "volatility_comparison":
                     results = compare_volatility_horizons(horizons, data, forecast, validation, models, progress_callback=report_model_progress)
+                elif config and not data.stocks:
+                    expiry = origin + timedelta(minutes=minutes * horizon)
+                    results = run_forecast(config, data, origin, expiry, report_model_progress)
                 else:
                     results = train_models(data, forecast, validation, models, progress_callback=report_model_progress, origin=origin)
             st.success("ML analysis complete")

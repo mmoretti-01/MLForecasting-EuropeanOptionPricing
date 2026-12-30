@@ -78,19 +78,12 @@ def optimal_weights(basis, e, R):
 
 def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premiums=None, max_purchase=None, fee=0, spread=0):
     """Chapter 4 interface for callers that only need weights."""
-    weights, _ = trading_solution(basis, edge, unit_costs, max_quantity, max_loss, premiums, max_purchase, fee, spread)
-    return weights
-
-
-def trading_solution(basis, edge, unit_costs, max_quantity, max_loss, premiums=None, max_purchase=None,
-                     fee=0, spread=0, max_std=None, mass_matrix=None):
-    """Compatibility for callers supplying precomputed midpoint edges and costs."""
     if premiums is None and (max_purchase is not None or spread):
         raise ValueError("Provide call midpoints for a purchase budget or spread.")
     market = MarketQuotes(np.zeros(basis.B.shape[0]) if premiums is None else np.asarray(premiums), fee, spread)
-    limits = TradingLimits(max_quantity, max_loss, max_purchase, max_std)
-    forecast = ForecastMoments(np.asarray(edge) + unit_costs, mass_matrix)
-    return _solve(basis, market, forecast, limits, edge, unit_costs)
+    limits = TradingLimits(max_quantity, max_loss, max_purchase)
+    weights, _ = _linear_solution(basis, market, limits, edge, unit_costs)
+    return weights
 
 
 def _solve(basis, market, forecast, limits, edge, unit_costs):

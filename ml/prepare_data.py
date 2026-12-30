@@ -6,17 +6,17 @@ import pandas as pd
 from analysis.candle_features import add_candle_features
 from data.market_data import MarketData
 from data.time_utils import interval_to_minutes
-from ml.datasets.features import build_past_features, past_realized_volatility
+from ml.datasets.features import build_past_features, ewma_variance, past_realized_volatility
 from ml.datasets.kou import prepare_kou_dataset
 from ml.datasets.targets import add_future_target
 from ml.settings import ForecastSettings
 
 
-def load_prices(market, target_ticker, related_tickers):
-    candles = market.candles(target_ticker)
+def load_prices(market, target_ticker, related_tickers, rows=slice(None)):
+    candles = market.candles(target_ticker).iloc[rows]
     valid = np.isfinite(candles["Close"].to_numpy())
-    prices = {ticker: market.close(ticker).to_numpy()[valid] for ticker in (target_ticker, *related_tickers)}
-    return prices, market.timestamps[valid], candles.loc[valid].reset_index(drop=True)
+    prices = {ticker: market.close(ticker).to_numpy()[rows][valid] for ticker in (target_ticker, *related_tickers)}
+    return prices, candles.index[valid], candles.loc[valid].reset_index(drop=True)
 
 
 def feature_history(ticker, features, window, interval, data_file, dates):
@@ -38,12 +38,12 @@ def feature_history(ticker, features, window, interval, data_file, dates):
     return frame
 
 
-def prepare_features(market, forecast):
+def prepare_features(market, forecast, rows=slice(None)):
     """Build the historical inputs shared across forecast horizons."""
     ticker = forecast.ticker
     required = set(forecast.features)
     related = tuple(name for name in market.tickers if name != ticker and f"correlation_{name.lower()}" in required)
-    prices, timestamps, candles = load_prices(market, ticker, related)
+    prices, timestamps, candles = load_prices(market, ticker, related, rows)
     interval_minutes = interval_to_minutes(market.interval)
     har_windows = forecast.har_windows_days if forecast.task == "volatility" else ()
     if forecast.task == "volatility":
@@ -51,7 +51,12 @@ def prepare_features(market, forecast):
         required.add("ewma_variance")
         required.update(f"har_rv_{days}d" for days in har_windows)
 
-    frame = build_past_features(prices, timestamps, ticker, related, forecast.window, forecast.horizon, interval_minutes, har_windows, required)
+    frame = build_past_features(prices, timestamps, ticker, related, forecast.window, forecast.horizon, interval_minutes, har_windows, required, market.bars_per_day)
+    if rows.start and "ewma_variance" in required:
+        # EWMA has infinite memory. Only this cheap filter needs earlier closes.
+        history = market.close(ticker).iloc[:rows.stop].dropna().to_numpy()
+        returns = np.r_[0., np.log1p(history[1:] / history[:-1] - 1)]
+        frame["ewma_variance"] = ewma_variance(returns, market.bars_per_day)[-len(frame):]
     add_candle_features(frame, candles, required, forecast.window)
     return frame
 
@@ -80,7 +85,7 @@ def prepare_dataset(market: MarketData, forecast: ForecastSettings, include_late
         required.update(["simple_return", "past_realized_volatility", "ewma_variance"])
         required.update(f"har_rv_{days}d" for days in forecast.har_windows_days)
 
-    frame = add_future_target(frame, frame["spot_price"].to_numpy(), timestamps, horizon, bar_duration, task)
+    frame = add_future_target(frame, frame["spot_price"].to_numpy(), timestamps, horizon, bar_duration, task, market.stocks)
     if not keep_unlabelled:
         required.add(f"future_{task}")
     unknown = required.difference(frame.columns)

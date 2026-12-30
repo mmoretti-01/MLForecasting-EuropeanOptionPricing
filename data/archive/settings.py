@@ -17,7 +17,9 @@ def save_archive_settings(market, tickers, days, interval):
     settings = load_archive_settings()
     settings[market] = {"tickers": list(tickers), "days": int(days), "interval": interval}
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(settings, indent=2) + "\n")
+    temporary = SETTINGS_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(settings, indent=2) + "\n")
+    temporary.replace(SETTINGS_FILE)
 
 
 def settings_for(market, default_tickers, default_days, default_interval):

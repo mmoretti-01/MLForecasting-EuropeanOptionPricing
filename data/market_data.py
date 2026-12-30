@@ -16,11 +16,20 @@ class MarketData:
             self.tickers = saved["tickers"].astype(str).tolist()
             self.information = saved["information"].astype(str).tolist()
             self.interval = str(saved["interval"].item()) if "interval" in saved else ""
+            self.legacy_stock = "stocks" not in saved and self.path.name == "stock_data.npz"
+            self.stocks = bool(saved["stocks"]) if "stocks" in saved else self.legacy_stock
+            if self.legacy_stock and not self.interval:
+                self.interval = self.infer_interval(pd.to_datetime(saved["timestamps"], utc=True))
 
     @cached_property
     def timestamp_strings(self):
         with np.load(self.path, allow_pickle=False) as saved:
-            return saved["timestamps"]
+            values = saved["timestamps"]
+        if self.legacy_stock and self.interval:
+            from data.stock_time import close_times
+            times = close_times(pd.to_datetime(values, utc=True), interval_to_minutes(self.interval))
+            return np.array([t.isoformat() for t in times])
+        return values
 
     @cached_property
     def timestamps(self):
@@ -34,14 +43,17 @@ class MarketData:
 
     @property
     def bars_per_day(self):
-        """Number of bars in 24 hours, independent of market opening hours."""
+        if self.stocks:
+            from data.stock_time import bars_per_session
+            return bars_per_session(interval_to_minutes(self.interval))
         return days_to_bars(1, interval_to_minutes(self.interval))
 
-    def infer_interval(self):
+    def infer_interval(self, timestamps=None):
         """Estimate the bar spacing for plots of older archives."""
-        if len(self.timestamps) < 2:
+        times = self.timestamps if timestamps is None else timestamps
+        if len(times) < 2:
             return ""
-        minutes = int(self.timestamps.to_series().diff().mode().iloc[0].total_seconds() / 60)
+        minutes = int(times.to_series().diff().mode().iloc[0].total_seconds() / 60)
         if minutes > 0 and 1440 % minutes == 0:
             return "1d" if minutes == 1440 else f"{minutes}m"
         return ""

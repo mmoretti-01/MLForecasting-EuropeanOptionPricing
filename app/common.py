@@ -55,6 +55,7 @@ def read_archive_info(data_file, infer_interval=False):
     if infer_interval and not interval:
         interval = market.infer_interval()
     return {
+        "stocks": market.stocks,
         "inferred": interval != market.interval,
         "candle_features": OHLCV_FEATURES + TRADE_FEATURES if "Trades" in market.information else OHLCV_FEATURES,
         "tickers": market.tickers,

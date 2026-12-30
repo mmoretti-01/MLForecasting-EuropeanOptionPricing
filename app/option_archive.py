@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from data.archive.fetch_options import missing_days, update_options
+from data.archive.fetch_options import missing_days, update_delivery_prices, update_options
 from data.option_data import OptionData, REPLAY_MINUTES
 
 
@@ -40,6 +40,15 @@ def render_option_archive():
     if timestamps.empty:
         st.info(f"No {coin} option snapshots saved yet.")
         return
+    st.subheader("Deribit delivery prices")
+    st.caption(f"Update {coin} settlement prices from the earliest saved snapshot through today.")
+    if st.button("Update delivery prices"):
+        try:
+            count = update_delivery_prices(archive)
+            st.success(f"{count} delivery prices on file.")
+        except Exception as error:
+            st.error(f"Could not update delivery prices. {error}")
+
     st.subheader(f"Saved {coin} snapshots")
     st.caption(f"{len(timestamps)} observation dates. Prices and spreads are in {coin}. Strikes are in USD.")
     left, right = st.columns(2)
@@ -49,6 +58,9 @@ def render_option_archive():
         st.warning("No contracts pass the current quote age limit on this date.")
     else:
         expiry = right.selectbox("Expiration (UTC)", quotes.expiration.unique(), format_func=lambda t: t.strftime("%Y-%m-%d %H:%M"))
+        delivery = archive.delivery_price(expiry)
+        if delivery:
+            st.caption(f"Deribit delivery price · ${delivery:,.2f}")
         chain = quotes[quotes.expiration == expiry]
         st.caption(f"{expiry - timestamp} to expiry · {len(chain)} contracts. A blank side means no price was quoted.")
         fields = ["strike_price", "type", "bid_amount", "bid_price", "midpoint", "ask_price", "ask_amount", "spread", "age_seconds"]

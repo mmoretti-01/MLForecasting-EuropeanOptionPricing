@@ -5,7 +5,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 
-def plot_experiment(basis, weights, distribution, cost, edge, benchmark=None):
+def plot_experiment(basis, weights, distribution, cost, edge, benchmark=None, outcome=None):
     first, second, third = st.columns(3)
     show_payoff = first.checkbox("Show gross payoff", value=True)
     show_hats = second.checkbox("Show individual weighted hats")
@@ -18,6 +18,8 @@ def plot_experiment(basis, weights, distribution, cost, edge, benchmark=None):
         quantiles = np.union1d(quantiles, benchmark.distribution.ppf(probabilities))
     grid = np.linspace(min(quantiles[0], basis.minimum_strike), max(quantiles[-1], basis.maximum_strike), 600)
     prices = np.unique(np.r_[grid, quantiles, basis.strikes])
+    if outcome:
+        prices = np.union1d(prices, [outcome.price])
     density = distribution.pdf(prices)
     payoff = basis.payoff(prices, weights)
     pnl = payoff - cost
@@ -36,6 +38,15 @@ def plot_experiment(basis, weights, distribution, cost, edge, benchmark=None):
     if show_payoff:
         fig.add_scatter(x=prices, y=payoff, name="Gross payoff", mode="lines", line=dict(color="#d69a33", dash="dash"), row=2, col=1)
     fig.add_scatter(x=prices, y=pnl, name="P&L", mode="lines", line=dict(color="#3284ef", width=3), row=2, col=1)
+    if outcome:
+        fig.add_vline(x=outcome.price, line_dash="dot", line_color="#e69f35", row=2, col=1)
+        if outcome.delivery_fee:
+            fig.add_scatter(x=[outcome.price], y=[outcome.profit_before_delivery], mode="markers",
+                            name="Before delivery fee", marker=dict(size=10, color="#3284ef"))
+        fig.add_scatter(x=[outcome.price], y=[outcome.profit], mode="markers", name="Expiry P&L",
+                        marker=dict(size=13, symbol="diamond", color="#e69f35"),
+                        hovertemplate="Expiry %{x:,.2f} · after delivery fee %{y:,.2f}<extra></extra>", row=2, col=1)
+        st.caption("The orange diamond shows expiry P&L after the estimated delivery fee. The blue curve excludes that fee.")
     if show_calls:
         quantities = basis.B @ weights
         active = abs(quantities) > 1e-12

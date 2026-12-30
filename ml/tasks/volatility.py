@@ -30,6 +30,8 @@ def garch_variance_forecast(train, test, context, horizon):
         return 0.5 * np.mean(np.log(conditional_variance) + returns**2 / conditional_variance)
 
     fit = minimize(negative_log_likelihood, (sample_variance * 0.05, 0.05, 0.90), method="SLSQP", bounds=((1e-12, max(sample_variance, 1e-8)), (1e-6, 0.999), (1e-6, 0.999)), constraints=({"type": "ineq", "fun": lambda parameters: 0.999 - parameters[1] - parameters[2]},))
+    if not fit.success or not np.isfinite(fit.x).all():
+        return None
     omega, alpha, beta = fit.x
     conditional_variance = filter_variance(returns, omega, alpha, beta, sample_variance)
     next_variance = omega + alpha * returns[-1] ** 2 + beta * conditional_variance[-1]
@@ -70,6 +72,9 @@ def predict_variances(train, test, features, target, model_names, tree_max_depth
         "EWMA": np.maximum(ewma_variance_forecast(test, horizon), 1e-16),
         "GARCH": garch_variance_forecast(train, test, context, horizon),
     }
+    if forecasts["GARCH"] is None:
+        del forecasts["GARCH"]
+        print("GARCH did not converge. Skipping it for this fit.")
     if har_features:
         forecasts["HAR-RV"] = har_variance_forecast(train, test, target, har_features)
     transformed_train = train.copy()

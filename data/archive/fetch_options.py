@@ -1,10 +1,12 @@
 """Add missing historical snapshots without rewriting earlier days."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from data.providers.deribit import fetch_delivery_prices
 from data.providers.tardis import fetch_snapshot
 
 
@@ -30,3 +32,14 @@ def update_options(archive, start, end, progress_callback=None):
             path.replace(archive.path(day))
         report(1, f"Saved {len(quotes):,} contracts")
     return len(days)
+
+
+def update_delivery_prices(archive):
+    prices = archive.delivery_prices()
+    start = archive.timestamps.min().normalize()
+    prices.update(fetch_delivery_prices(archive.coin, start, pd.Timestamp.now(tz="UTC")))
+    path = archive.delivery_file
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(prices, indent=2, sort_keys=True))
+    temporary.replace(path)
+    return len(prices)

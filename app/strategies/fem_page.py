@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from .fem_market import market_setup
+from .fem_outcome import historical_outcome
 from .fem_forecast import show_overview
 from portfolio.fem import ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
 from .fem_comparison import plot_comparison
@@ -124,6 +125,8 @@ def render_fem_page():
     premiums = market.premiums
     show_overview(setup.spot, setup.forward, market_vol, forecast)
     st.subheader("Portfolio construction")
+    if historical:
+        st.caption("Forecast P&L and trading limits include entry costs. Only the historical outcome deducts the estimated delivery fee.")
     mode = st.radio("Weight selection", ("Optimal", "Manual"), horizontal=True, label_visibility="collapsed")
     moments = ForecastMoments.from_forecast(basis, forecast)
     unit_costs = basis.B.T @ premiums
@@ -158,6 +161,7 @@ def render_fem_page():
         st.markdown(f"**{mode} portfolio**")
         show_metrics(result)
 
+    outcome = historical_outcome(setup, result) if historical else None
     distribution = forecast.distribution
     profile = basis.profit_profile(result.weights, result.costs.net)
     profit, loss, even = profile.outcome_probabilities(distribution)
@@ -200,7 +204,7 @@ def render_fem_page():
                 st.caption("Market curve unavailable. No valid forward or insufficient mark IVs around it.")
             elif historical:
                 st.caption("The dashed curve approximates market pricing with one volatility. Only your forecast weights P&L.")
-            plot_experiment(basis, result.weights, distribution, result.costs.net, edge, benchmark)
+            plot_experiment(basis, result.weights, distribution, result.costs.net, edge, benchmark, outcome)
     if frontier.open:
         with frontier:
             plot_frontier(basis, market, moments, st.session_state.fem_limits, result, mode)

@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from data.archive.merge import update_history
+from data.archive.merge import save_candles, update_history
 from data.market_data import MarketData
+from data.stock_time import close_times, schedule
+from data.time_utils import interval_to_minutes
 
 INFORMATION = ("Open", "High", "Low", "Close", "Volume")
 DATA_FILE = Path(__file__).resolve().parents[1] / "local" / "stock_data.npz"
@@ -45,7 +47,10 @@ def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None,
             ticker_chunk = 0
             while chunk_start < end:
                 chunk_end = min(chunk_start + timedelta(days=chunk_days), end)
-                chunks.append(fetch_prices(ticker, interval=interval, start=chunk_start, end=chunk_end))
+                chunk = fetch_prices(ticker, interval=interval, start=chunk_start, end=chunk_end)
+                if chunk.empty and ((schedule().open >= chunk_start) & (schedule().close <= chunk_end)).any():
+                    raise ValueError(f"No data returned for {ticker} during a trading session. Existing archive preserved.")
+                chunks.append(chunk)
                 completed += 1
                 ticker_chunk += 1
                 if progress_callback:
@@ -54,11 +59,10 @@ def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None,
             history = pd.concat(chunks)
             history = history[~history.index.duplicated(keep="last")]
 
-        # Normalize timestamps so histories from different exchanges can align.
-        if history.index.tz is None:
-            history.index = history.index.tz_localize("UTC")
-        else:
-            history.index = history.index.tz_convert("UTC")
+        if history.empty:
+            raise ValueError(f"No data returned for {ticker}. Existing archive preserved.")
+        history.index = close_times(history.index, interval_to_minutes(interval))
+        history = history[history.index <= (end or datetime.now(timezone.utc))]
         histories[ticker] = history
         if days is None:
             completed += 1
@@ -75,9 +79,7 @@ def export_price_array(tickers=("AAPL",), period="5d", interval="1h", days=None,
         aligned = histories[ticker].reindex(timestamps).reindex(columns=INFORMATION)
         data[stock_index] = aligned.to_numpy(dtype=float).T
 
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(output, data=data, tickers=np.asarray(tickers), information=np.asarray(INFORMATION), timestamps=timestamp_index, interval=np.asarray(interval))
+    save_candles(output, data, tickers, INFORMATION, timestamp_index, interval, stocks=True)
     return data
 
 
@@ -88,7 +90,7 @@ def update_price_array(tickers=("AAPL",), days=30, interval="1h", output=DATA_FI
         return export_price_array(tickers=tickers, days=days, interval=interval, output=output, progress_callback=progress_callback)
 
     archive = MarketData(output)
-    if archive.tickers != list(tickers) or archive.interval != interval:
+    if not archive.stocks or archive.legacy_stock or archive.tickers != list(tickers) or archive.interval != interval:
         print("Stock archive settings changed; downloading the configured history again.")
         return export_price_array(tickers=tickers, days=days, interval=interval, output=output, progress_callback=progress_callback)
 

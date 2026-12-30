@@ -1,5 +1,6 @@
 """Read historical option chains without accessing the network."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +61,17 @@ class OptionData:
         self.coin = coin.upper()
         self.folder = OPTIONS_DIR / self.coin
         self.max_age = pd.Timedelta(minutes=max_age_minutes)
+
+    @property
+    def delivery_file(self):
+        return self.folder / "delivery_prices.json"
+
+    def delivery_prices(self):
+        return json.loads(self.delivery_file.read_text()) if self.delivery_file.exists() else {}
+
+    def delivery_price(self, expiry):
+        if expiry == expiry.normalize() + pd.Timedelta(hours=8):
+            return self.delivery_prices().get(str(expiry.date()))
 
     def path(self, day):
         return self.folder / f"{day:%Y-%m-%d}.parquet"

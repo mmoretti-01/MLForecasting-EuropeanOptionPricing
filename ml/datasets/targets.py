@@ -5,9 +5,13 @@ import numpy as np
 from analysis import forward_direction
 
 
-def add_future_target(frame, prices, timestamps, horizon, bar_duration, task):
+def add_future_target(frame, prices, timestamps, horizon, bar_duration, task, stocks=False):
     label_times = timestamps[horizon:] - timestamps[:-horizon]
     valid_horizon = label_times == bar_duration * horizon
+    if stocks:
+        # Overnight and weekend returns are part of a stock forecast.
+        frame["target_end"] = frame["timestamp"].shift(-horizon)
+        valid_horizon = label_times > np.timedelta64(0, "s")
 
     if task == "volatility":
         log_returns = np.log1p(frame["simple_return"].to_numpy()[1:])

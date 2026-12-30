@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from data.time_utils import interval_to_minutes
+from data.stock_time import forecast_end
 from ml.evaluation.walk_forward import evaluate_walk_forward, training_data
 from ml.models import fit_models
 from ml.prepare_data import prepare_dataset
@@ -21,6 +22,7 @@ class Forecaster:
         self.settings = settings
         self.models = models
         self.interval = market.interval
+        self.stocks = market.stocks
         self.duration = pd.Timedelta(minutes=settings.horizon * interval_to_minutes(self.interval))
         self.features = list(settings.features)
         self.target = f"future_{settings.task}"
@@ -29,6 +31,11 @@ class Forecaster:
         if self.labelled.empty:
             raise ValueError("No completed training targets. Check the horizon, lookback and available history.")
         self.latest = market.close(settings.ticker).last_valid_index()
+
+    def _target_end(self, origin):
+        if self.stocks:
+            return forecast_end(origin, self.settings.horizon, interval_to_minutes(self.interval))
+        return origin + self.duration
 
     def _origin(self, date):
         origin = self.latest if date is None else pd.to_datetime(date, utc=True)
@@ -55,10 +62,12 @@ class Forecaster:
         origin = self._origin(date)
         folds, average, test = evaluate_walk_forward(self.labelled, self._score, self.features, self.target,
                                                     self.settings.horizon, self.interval, validation, progress_callback, origin)
+        if self.stocks:
+            test.horizon_days = (self._target_end(origin) - origin) / pd.Timedelta(days=1)
         if test.predictions:
             predictions = {name: values[-1] for name, values in test.predictions.items()}
             timestamp = test.timestamps[-1]
-            test.last_forecast = ForecastResult(timestamp, timestamp + self.duration, test.spot_prices[-1], predictions, test.actual_values[-1])
+            test.last_forecast = ForecastResult(timestamp, self._target_end(timestamp), test.spot_prices[-1], predictions, test.actual_values[-1])
         return WalkForwardResult(self.settings, self.models, self.interval, self.features, folds, average, test)
 
     def predict(self, date=None, validation=ValidationSettings()):
@@ -75,7 +84,7 @@ class Forecaster:
             predictions = {name: float(values[0]) for name, values in fitted.items()}
 
         actual = row[self.target].iloc[0]
-        return ForecastResult(origin, origin + self.duration, float(row.spot_price.iloc[0]), predictions,
+        return ForecastResult(origin, self._target_end(origin), float(row.spot_price.iloc[0]), predictions,
                               None if pd.isna(actual) else float(actual))
 
     def run(self, date=None, validation=ValidationSettings(), progress_callback=None):

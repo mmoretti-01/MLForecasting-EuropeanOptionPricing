@@ -8,6 +8,7 @@ import streamlit as st
 
 from forecasting.storage import load_forecast
 from portfolio.forecasts import LognormalForecast
+from .fem_configs import configured_predictions
 
 
 @dataclass
@@ -24,12 +25,18 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
     st.sidebar.subheader("Forecast")
     prices = (["Market forward"] if forward_available else []) + ["Manual", "Saved forecast"]
     vols = ["Manual", "Saved forecast"] + (["Market implied"] if iv_available else [])
+    if ticker:
+        prices.append("Forecast configuration")
+        vols.append("Forecast configuration")
     price_source = st.sidebar.selectbox("Expected terminal price", prices)
     vol_source = st.sidebar.selectbox("Volatility source", vols)
     choice = ForecastChoice(price_source, vol_source)
     selected = (ticker, entry, expiry) if ticker else None
 
-    for task, source in (("return", price_source), ("volatility", vol_source)):
+    sources = {"return": price_source, "volatility": vol_source}
+    tasks = [task for task, source in sources.items() if source == "Forecast configuration"]
+    values = configured_predictions(tasks, ticker, entry, expiry)
+    for task, source in sources.items():
         if source != "Saved forecast":
             continue
         run = load_forecast(task)
@@ -42,11 +49,13 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
                              "Match the ticker, observation and expiry or change the forecast source.")
         selected = key
         model = st.sidebar.selectbox(f"{task.title()} model", list(forecast.predictions))
-        value = float(forecast.predictions[model])
-        if not np.isfinite(value) or value <= (-1 if task == "return" else 0):
-            raise ValueError(f"Invalid {task} for a lognormal distribution. Choose another model.")
+        values[task] = float(forecast.predictions[model])
         choice.spot = forecast.spot_price
         choice.years = (forecast.target_end - forecast.timestamp) / pd.Timedelta(days=365)
+
+    for task, value in values.items():
+        if not np.isfinite(value) or value <= (-1 if task == "return" else 0):
+            raise ValueError(f"Invalid {task} for a lognormal distribution. Choose another model.")
         if task == "return":
             choice.simple_return = value
         else:
@@ -61,14 +70,14 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
 def price_forecast(choice, spot, years, forward, market_vol):
     if choice.price_source == "Manual":
         mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=float(forward or spot))
-    elif choice.price_source == "Saved forecast":
+    elif choice.simple_return is not None:
         mean = spot * (1 + choice.simple_return)
     else:
         mean = forward
 
     if choice.vol_source == "Manual":
         volatility = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
-    elif choice.vol_source == "Saved forecast":
+    elif choice.period_volatility is not None:
         volatility = choice.period_volatility / np.sqrt(years)
     else:
         volatility = market_vol
