@@ -10,7 +10,7 @@ from ml.config import ForecastConfig, load_configs
 from ml.settings import ModelSettings, ValidationSettings
 from portfolio.backtest import BacktestSettings, performance, run_backtest
 from portfolio.fem import TradingLimits
-from strategies.trading_controls import historical_entry_fee, trading_controls
+from strategies.trading_controls import historical_entry_fee, spot_entry_fee, trading_controls
 
 
 def volatility_choice(configs, ticker, interval, maximum):
@@ -55,9 +55,9 @@ def show_results(results):
         middle.metric("Maximum drawdown", f"${completed.Drawdown.max():,.2f}")
         right.metric("Settled trades", f"{(completed.Status == 'Settled').sum()} / {len(results)}")
         idle = (completed.Status == "No trade").sum()
-        st.caption(f"{len(completed)} evaluated · {idle} chose zero calls · {len(skipped)} skipped. Drawdown uses settled P&L only.")
+        st.caption(f"{len(completed)} evaluated · {idle} chose no positions · {len(skipped)} skipped. Drawdown uses settled P&L only.")
         if idle:
-            st.caption("No trade means the optimiser chose zero calls under your quotes, fees and limits. These dates count as zero P&L.")
+            st.caption("No trade means the optimiser chose no positions under your quotes, fees and limits. These dates count as zero P&L.")
         if "Source" in completed and (completed.Source == "Binance proxy").any():
             st.info("Some outcomes use the Binance close at expiry as a USD proxy. Update delivery prices in Archive → Options for official settlement.")
 
@@ -78,9 +78,11 @@ def show_results(results):
         st.caption("Both bars include entry fees and bid–ask execution. Net P&L also deducts estimated delivery fees.")
         st.subheader("Individual portfolios")
         columns = ["Entry", "Expiry", "Days", "Status", "Expected", "Realised", "Delivery fee", "Net",
-                   "Cumulative", "Drawdown", "Entry cost", "Entry fees", "Settlement", "Source", "Calls"]
+                   "Cumulative", "Drawdown", "Entry cost", "Entry fees", "Settlement", "Source", "Calls", "Puts", "Spot quantity", "Budget used"]
         table = completed.reindex(columns=columns)
-        st.dataframe(table.round({name: 2 for name in table.select_dtypes("float")}), hide_index=True, width="stretch")
+        precision = {name: 2 for name in table.select_dtypes("float") if name != "Spot quantity"}
+        spot_column = st.column_config.NumberColumn(format="%.8f")
+        st.dataframe(table.round(precision), column_config={"Spot quantity": spot_column}, hide_index=True, width="stretch")
         if idle:
             st.subheader("Why no trade?")
             st.caption("These checks relax the quantity increment first, then remove entry fees too. They keep the observed bid and ask and the same risk limits.")
@@ -129,14 +131,14 @@ def render_backtesting_page():
     st.sidebar.caption(f"{ticker} · {market.interval} bars. Fitted models repeat validation and refit at entry.")
     st.sidebar.subheader("Execution")
     fee, rate = historical_entry_fee("backtest", default_usd=27. if coin == "BTC" else 0.)
-    step = st.sidebar.number_input("Call quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1., format="%.4f")
+    step = st.sidebar.number_input("Option quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1., format="%.4f")
     st.caption(f"{len(dates)} {coin} snapshots · {dates.min():%d %b %Y} to {dates.max():%d %b %Y} · {minimum}–{maximum} days to expiry")
     with st.expander("Fixed trading limits", expanded=True):
         if "backtest_limits" not in st.session_state:
             st.session_state.backtest_limits = TradingLimits(2., 1000., 1000.)
         limits = trading_controls("backtest", historical=True)
         st.caption("The loss and risk limits apply before delivery fees. Gross purchases include buy-side entry fees.")
-    settings = BacktestSettings(minimum, preferred, maximum, limits, fee, step, volatility, returns, fee_rate=rate)
+    settings = BacktestSettings(minimum, preferred, maximum, limits, fee, step, volatility, returns, fee_rate=rate, spot_fee_rate=spot_entry_fee("backtest"))
     files = [DATA_FILE, archive.delivery_file, *(archive.path(t) for t in dates)]
     signature = (coin, age, settings, tuple((f.name, f.stat().st_mtime_ns) for f in files if f.exists()))
     if st.button("Run backtest", type="primary"):

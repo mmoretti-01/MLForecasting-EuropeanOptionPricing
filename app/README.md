@@ -39,30 +39,24 @@ The expiration chart updates with the table. Hover to inspect values or
 toggle individual legs, payoff, strikes and break-even prices. Clear
 **Automatic range** in the sidebar to choose your own price limits.
 
-Choose **Strategy → FEM playground** to explore simulated Black–Scholes
-call premiums and a separate lognormal forecast. The market, forecast and
-strike grid are shared across two modes. Set the entry fee per call and the
-full bid–ask spread as a percentage of midpoint. Both default to zero.
-The app nets calls by strike, buys at the ask and sells at the bid.
-The fee applies on both sides, once at entry. All portfolio P&L includes
-these costs. Unit hat edges and shape efficiency use midpoints.
+Choose **Strategy → FEM playground** to optimise calls, puts and spot together
+at one expiry. The optimiser chooses signed quantities and the payoff shape
+simultaneously. **Option quotes and positions** shows the actual replication.
+Payoff slopes can continue beyond the outer strikes. A finite loss cap
+rules out an uncovered short spot or call position.
 
-- **Manual** lets you edit signed payoff heights. The boundary heights stay at zero.
-- **Optimal** maximises expected profit with two choices. **Trading limits**
-  caps the absolute net number of calls at each strike and the worst
-  portfolio loss at expiration, including the net premium. Quantities may be
-  fractional. **Max gross purchase cost** caps spending on long calls including fees
-  without deducting sale proceeds. Enable **Limit gross purchase cost** to set it.
-  The model ignores margin requirements. **L² norm**
-  optimises before costs and limits gross payoff size only.
+Set **Limit spot quantity** to zero for an options-only comparison. Spot
+positions are continuous. The assumed spot entry fee defaults to 0.1%.
+**Limit capital at entry** counts purchased options with fees, the full
+value of long or short spot and the spot fee. Sale proceeds stay locked.
+A short reserve is refundable. The model ignores option margin, borrowing,
+liquidation, spot spreads and exit fees. All legs use one expiry price.
 
-Switching modes preserves your edits and limits. Changing the grid resets the
-manual weights. **Quotes, replication and unit hats** shows the positions for
-the active mode. In **Optimal**, open **Densities & payoff shape** to
-overlay the manual payoff. In simulation, choosing **Market forward** and
-**Market implied** gives zero expected profit before trading costs.
-Historical portfolios use the individual bid and ask quotes even when
-the forecast matches the forward and ATM volatility.
+Simulation uses Black–Scholes call and put premiums with an optional spread,
+fixed entry fee and per-type size limit. A forecast matching the simulated
+market gives zero expected profit before costs. Historical quotes can differ
+from a single lognormal market curve. The unit hat chart uses call midpoints
+only as a benchmark. Actual purchases use asks and sales use bids.
 
 ### Forecast moments in the FEM playground
 
@@ -84,7 +78,9 @@ from portfolio.fem import PayoffBasis, ForecastMoments, MarketQuotes, TradingLim
 basis = PayoffBasis(80, 100, 4)
 forecast = NumericalForecast(uniform(loc=75, scale=30))
 moments = ForecastMoments.from_forecast(basis, forecast)
-market = MarketQuotes.simulated([12, 8, 4.5, 2, 0.25], fee=0.01, spread=0.01)
+calls = [12, 8, 4.5, 2, 0.25]
+puts = [2, 3, 4.5, 7, 10.25]
+market = MarketQuotes.simulated(calls, puts, spot=90, fee=0.01, spread=0.01)
 limits = TradingLimits(max_quantity=0.8, max_loss=1, max_purchase=5)
 result = optimise(basis, market, moments, limits)
 print(result.expected_profit, result.standard_deviation)
@@ -97,21 +93,15 @@ of losses, taking only the required share of any tie at the cutoff. Both
 metrics use signed loss (negative P&L) and include entry costs. Changing the
 confidence level does not change the optimiser.
 
-Under **Optimal → Trading limits**, enable **Limit P&L standard deviation**
+Under **Portfolio construction**, enable **Limit P&L standard deviation**
 to cap forecast risk at expiry. The limit defaults to 500 when enabled.
-Zero selects no trade. The original linear solution is kept if it fits.
-Otherwise Clarabel solves the same problem with a second-order cone constraint
-on standard deviation. The displayed multiplier measures the local value of
-one extra unit of variance. Multiply it by twice the standard deviation limit
-for the marginal value of increasing the limit by one currency unit.
+Zero selects no trade. Continuous portfolios use a second-order cone for
+the risk limit. Discrete option lots use successive linear risk constraints
+while the spot position stays continuous.
 
 Open **Efficient frontier** to compare expected profit after costs with
-P&L standard deviation. The app samples 21 risk budgets from zero to the
-optimum without a risk cap and adds the current and manual risk levels
-when inside that range. The slider previews a payoff without changing
-your trades. In Manual and L² modes the frontier uses the last saved
-trading limits or their defaults. Portfolios outside those limits are
-labelled separately. The curve is computed on opening the tab and cached.
+P&L standard deviation. Previewing a different risk level leaves the
+current portfolio unchanged. Lines between sampled points are visual guides.
 
 Open **Scenario analysis** to vary the forecast mean and annual volatility
 while holding the positions, expiry and entry costs fixed. Enter absolute
@@ -120,7 +110,7 @@ and percentage points. Hover for absolute values. Choose exact expected
 profit, a Taylor approximation, absolute approximation error or P&L
 standard deviation. The black break-even curve and dashed blue risk
 limit use exact grid values wherever the levels cross the grid. The risk
-limit applies in Optimal mode with Trading limits enabled. Grid area
+limit applies when enabled. Grid area
 does not measure the probability of a forecast error.
 
 ### Historical option snapshots
@@ -158,11 +148,10 @@ For a fixed seven-day test, request exactly `entry + pd.Timedelta(days=7)`.
 Skip missing expiries. An available horizon counts a date with at least
 one eligible contract, without testing liquidity or portfolio feasibility.
 
-Use the saved calls in the FEM optimiser with a USD index price observed
+Use the saved calls and puts in the FEM optimiser with a USD index price observed
 at entry. Historical Strategy and Backtesting default to 0.03% of entry
 spot, capped at 12.5% of the execution premium on each side. The rate
-is an editable assumption across dates. Choose fixed USD per call to
-reproduce earlier runs without the cap. Delivery fees are separate.
+is an editable assumption across dates. Choose fixed USD per option to disable the premium cap. Delivery fees are separate.
 
 ```python
 from portfolio.fem import MarketQuotes, PayoffBasis
@@ -175,7 +164,7 @@ Pass this basis and market to `optimise` or `efficient_frontier`. Purchases
 use the ask and sales use the bid. A missing side blocks that direction.
 If a traded strike lacks a midpoint, the spread cost is unknown but the
 net entry cost still uses the available quote. Each buy is capped by the displayed ask size and each sale by the bid
-size. The optimiser also applies the global quantity cap.
+size. Historical markets use these sizes directly.
 
 Under Strategies → FEM Playground → Historical market, select a saved
 observation and expiry. The last completed Binance BTCUSDT or ETHUSDT close
@@ -262,7 +251,7 @@ the Binance close at the exact expiry timestamp as a USD proxy.
 
 The P&L curve includes net entry costs. The historical marker also deducts
 an estimated [delivery fee](https://support.deribit.com/hc/en-us/articles/25944746248989-Fees)
-on each net call position. Friday expiries assume 0.015% of settlement
+on each net call and put position. Friday expiries assume 0.015% of settlement
 capped at 12.5% of intrinsic value. Other expiries assume daily exemption.
 This approximation does not reconstruct historical fee schedules. The
 optimiser, expected P&L and risk limits exclude delivery fees.

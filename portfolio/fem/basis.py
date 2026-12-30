@@ -110,7 +110,7 @@ class PayoffBasis:
 
     def _coefficients(self, weights):
         weights = np.asarray(weights, dtype=float)
-        # Until the call-only solver is replaced, it supplies just the interior heights.
+        # The Chapter 3 density projection uses only interior hats.
         if weights.shape == (self.elements - 1,):
             return np.pad(weights, 2)
         if weights.shape != (self.dimension,):

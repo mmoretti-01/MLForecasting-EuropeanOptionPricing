@@ -7,7 +7,7 @@ from scipy.integrate import trapezoid
 from scipy.sparse.linalg import spsolve
 
 
-def plot_comparison(basis, weights, mode, forecast, market, edge):
+def plot_comparison(basis, weights, forecast, market, edge):
     # Include the central 99% of both distributions, even for narrow forecasts.
     probabilities = np.linspace(0.005, 0.995, 501)
     grid = np.linspace(basis.minimum_strike, basis.maximum_strike, 1001)
@@ -25,14 +25,7 @@ def plot_comparison(basis, weights, mode, forecast, market, edge):
     total = trapezoid(difference[inside]**2, prices[inside])
     residual = trapezoid((difference[inside] - projected[inside])**2, prices[inside])
 
-    error, details = st.columns(2)
-    error.metric("Projection error", f"{np.sqrt(residual / total):.2%}" if total > 0 else "—")
-    if mode == "Manual":
-        best = basis.norm(weights) * basis.norm(projection)
-        details.metric("Shape efficiency before costs", f"{weights @ edge / best:.1%}" if best > 0 else "—",
-                       help="Expected profit relative to the best at your payoff norm, both before execution costs.")
-    else:
-        overlay = details.checkbox("Overlay my manual payoff")
+    st.metric("Interior hat projection error", f"{np.sqrt(residual / total):.2%}" if total > 0 else "—")
 
     titles = ["Expiration price densities", "Physical minus risk-neutral density", "Gross payoffs at expiration"]
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.11, subplot_titles=titles)
@@ -46,12 +39,7 @@ def plot_comparison(basis, weights, mode, forecast, market, edge):
         fig.add_scatter(x=prices, y=values, mode="lines", line_width=0, fill="tozeroy", fillcolor=colour, hoverinfo="skip", showlegend=False, row=2, col=1)
     curve(2, difference, "Density difference", "#8194a8")
     curve(2, projected, "FEM projection", "#a478ed", "dash")
-    if mode == "Manual":
-        curve(3, basis.payoff(prices, weights), "Manual", "#3284ef")
-    else:
-        curve(3, basis.payoff(prices, weights), "Optimal", "#e59328")
-        if overlay:
-            curve(3, basis.payoff(prices, st.session_state.fem_manual), "Manual", "#3284ef", "dash")
+    curve(3, basis.payoff(prices, weights), "Optimal", "#e59328")
     for strike in (basis.minimum_strike, basis.maximum_strike):
         fig.add_vline(x=strike, line_dash="dot", line_width=1, line_color="#94a3b8")
 

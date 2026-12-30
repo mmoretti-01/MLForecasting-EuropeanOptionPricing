@@ -22,9 +22,12 @@ def solve(problem: PortfolioProblem):
 
 
 def _linear_solution(problem):
-    """Solve in lots where requested. A zero step leaves that variable continuous."""
+    """Use lots for discrete trades and dollar-scaled units for continuous trades."""
     integer = problem.steps > 0
+    # A tiny negative spot sale within solver tolerance can be material in dollars.
+    continuous = (problem.lower == 0) & ~integer
     scale = np.where(integer, problem.steps, 1.)
+    scale[continuous] = 1 / np.maximum(1., abs(problem.objective[continuous]))
     objective = problem.objective * scale
     replication = problem.replication.multiply(scale)
     rhs = np.zeros(replication.shape[0])

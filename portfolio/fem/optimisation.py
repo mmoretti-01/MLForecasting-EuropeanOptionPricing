@@ -1,4 +1,4 @@
-"""Maximise expected profit under a payoff norm or trading limits."""
+"""Joint optimisation of expiry payoffs and their replication."""
 
 from dataclasses import dataclass, replace
 
@@ -6,20 +6,28 @@ import numpy as np
 from scipy.sparse import eye, hstack
 from scipy.sparse.linalg import spsolve
 
-from .constraints import PortfolioProblem, TradingLimits
-from .solvers import risk_solver, solve
+from ..risk import ProfitProfile
+from .constraints import PortfolioProblem, TradingLimits, build_problem
 from .execution import EntryCosts, MarketQuotes
 from .expectation import ForecastMoments
+from .solvers import risk_solver, solve
 
 
 @dataclass(frozen=True)
 class OptimisationResult:
     weights: np.ndarray
-    quantities: np.ndarray
+    calls: np.ndarray
+    puts: np.ndarray
+    spot: float
     costs: EntryCosts
+    profile: ProfitProfile
     expected_payoff: float
     standard_deviation: float
     multiplier: float | None = None
+
+    @property
+    def quantities(self):
+        return np.r_[self.calls, self.puts, self.spot]
 
     @property
     def expected_profit(self):
@@ -27,38 +35,77 @@ class OptimisationResult:
 
     @property
     def max_loss(self):
-        return max(0, self.costs.net - min(0, self.weights.min()))
+        return np.inf if self.profile.final_slope < 0 else max(0., -self.profile.profits.min())
 
     @property
     def max_profit(self):
-        return max(0, self.weights.max()) - self.costs.net
+        return np.inf if self.profile.final_slope > 0 else self.profile.profits.max()
 
 
-def evaluate(basis, market, forecast, weights, multiplier=None):
-    """Use the same costs and risk measures for manual and optimised portfolios."""
-    weights = np.asarray(weights)
-    market.check_grid(basis)
-    forecast = forecast.interior(basis)
-    quantities = basis.B @ weights
-    # Solver roundoff at a zero bound must not trigger a trade on a missing quote.
-    if market.strikes is not None:
-        quantities[np.abs(quantities) < 1e-7] = 0
+def evaluate(basis, market, forecast, quantities, multiplier=None):
+    """Value the actual signed trades. Several portfolios can have the same weights."""
+    calls, puts = np.split(quantities[:-1], 2)
     costs = market.costs(quantities)
-    return OptimisationResult(weights, quantities, costs, weights @ forecast.g, forecast.standard_deviation(weights), multiplier)
+    weights = basis.A @ quantities
+    if abs(weights[-1]) < 1e-10:
+        weights[-1] = 0.
+    profile = basis.profit_profile(weights, costs.net)
+    return OptimisationResult(weights, calls, puts, quantities[-1], costs, profile, weights @ forecast.g,
+                              forecast.standard_deviation(weights), multiplier)
+
+
+def _portfolio(basis, market, forecast, limits, solution, multiplier):
+    """Remove solver roundoff, then check the portfolio in actual trading units."""
+    purchases, sales = np.split(solution[basis.dimension:], 2)
+    q = purchases - sales
+    if market.quantity_step:
+        q[:-1] = np.rint(q[:-1] / market.quantity_step) * market.quantity_step
+    q[abs(q) < 1e-10] = 0.
+    result = evaluate(basis, market, forecast, q, multiplier)
+    if result.expected_profit <= 1e-7:
+        return evaluate(basis, market, forecast, np.zeros_like(q))
+    if result.max_loss > limits.max_loss + 1e-4:
+        raise ValueError("The solved trades exceed the maximum loss.")
+    if limits.max_purchase is not None and result.costs.budget_used > limits.max_purchase + 1e-4:
+        raise ValueError("The solved trades exceed the capital budget.")
+    if limits.max_std is not None and result.standard_deviation > limits.max_std + 1e-4:
+        raise ValueError("The solved trades exceed the risk limit.")
+    return result
 
 
 def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: TradingLimits) -> OptimisationResult:
-    market.check_grid(basis)
-    forecast = forecast.interior(basis)
-    unit_costs = basis.B.T @ market.reference_prices
-    edge = forecast.g - unit_costs
-    covariance = forecast.covariance if limits.max_std is not None else None
-    problem = _call_problem(basis, market, limits, edge, unit_costs, covariance)
-    if limits.max_std == 0 or not problem.upper[len(edge):].any():
-        return evaluate(basis, market, forecast, np.zeros_like(edge))
+    problem = build_problem(basis, market, forecast, limits)
+    if limits.max_std == 0:
+        return evaluate(basis, market, forecast, np.zeros(basis.A.shape[1]))
     solution, multiplier = solve(problem)
-    weights = solution[:len(edge)]
-    return evaluate(basis, market, forecast, weights, multiplier)
+    return _portfolio(basis, market, forecast, limits, solution, multiplier)
+
+
+def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
+    """Reuse the same trading constraints while varying the risk limit."""
+    limits = replace(limits, max_std=None)
+    problem = build_problem(basis, market, forecast, limits)
+    solution, multiplier = solve(problem)
+    best = _portfolio(basis, market, forecast, limits, solution, multiplier)
+    end = best.standard_deviation
+    if end == 0:
+        return [best]
+
+    points = [evaluate(basis, market, forecast, np.zeros(basis.A.shape[1]))]
+    if market.quantity_step:
+        def solve_cap(cap):
+            return solve(replace(problem, max_std=cap))
+    else:
+        samples = 21
+        solve_cap = risk_solver(problem)
+
+    caps = np.unique(np.clip(np.r_[np.linspace(0, end, samples), extra_risks], 0, end))
+    for cap in caps[1:-1]:
+        solution, multiplier = solve_cap(cap)
+        point = _portfolio(basis, market, forecast, replace(limits, max_std=cap), solution, multiplier)
+        if point.expected_profit > points[-1].expected_profit + 1e-7 and point.expected_profit < best.expected_profit - 1e-7:
+            points.append(point)
+    return points + [best]
 
 
 def optimal_weights(basis, e, R):
@@ -87,7 +134,7 @@ def constrained_weights(basis, edge, unit_costs, max_quantity, max_loss, premium
 
 
 def _call_problem(basis, market, limits, edge, unit_costs, covariance=None):
-    """Bridge the current call-only interface to the general solver until Step 5.6."""
+    """Chapter 4 example with a fixed call replication."""
     if min(limits.max_quantity, limits.max_loss, market.fee, market.spread) < 0 or (limits.max_purchase is not None and limits.max_purchase < 0):
         raise ValueError("Trading limits and costs must be nonnegative.")
 
@@ -116,40 +163,3 @@ def _call_problem(basis, market, limits, edge, unit_costs, covariance=None):
         b = np.r_[b, limits.max_purchase]
 
     return PortfolioProblem(objective, trades.tocsr(), A, b, lower, upper, steps, covariance, limits.max_std)
-
-
-def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=7):
-    """Vary only the risk budget, including the comparison portfolios' risk levels."""
-    market.check_grid(basis)
-    forecast = forecast.interior(basis)
-    unit_costs = basis.B.T @ market.reference_prices
-    edge = forecast.g - unit_costs
-    problem = _call_problem(basis, market, replace(limits, max_std=None), edge, unit_costs, forecast.covariance)
-    solution, _ = solve(problem)
-    weights = solution[:len(edge)]
-    best = evaluate(basis, market, forecast, weights, None if market.quantity_step else 0.0)
-    end = best.standard_deviation
-    if end == 0:
-        return [best]
-
-    if market.quantity_step:
-        caps = np.unique(np.clip(np.r_[np.linspace(0, end, samples), extra_risks], 0, end))
-        candidates = [evaluate(basis, market, forecast, np.zeros_like(weights)), best]
-        for cap in caps[1:-1]:
-            solution, _ = solve(replace(problem, max_std=cap))
-            candidates.append(evaluate(basis, market, forecast, solution[:len(edge)]))
-
-        # Different caps can yield the same portfolio. Keep the lowest risk for each profit.
-        points = []
-        for point in sorted(candidates, key=lambda p: (p.standard_deviation, -p.expected_profit)):
-            if not points or point.expected_profit > points[-1].expected_profit + 1e-8:
-                points.append(point)
-        return points
-
-    caps = np.unique(np.clip(np.r_[np.linspace(0, end, 21), extra_risks], 0, end))
-    solve_cap = risk_solver(problem)
-    points = [evaluate(basis, market, forecast, np.zeros_like(weights))]
-    for cap in caps[1:-1]:
-        solution, multiplier = solve_cap(cap)
-        points.append(evaluate(basis, market, forecast, solution[:len(edge)], multiplier))
-    return points + [best]

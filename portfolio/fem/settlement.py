@@ -1,4 +1,4 @@
-"""USD outcome of holding net inverse call positions to expiry."""
+"""USD outcome of holding calls, puts and spot to expiry."""
 
 from dataclasses import dataclass
 
@@ -17,8 +17,12 @@ class Settlement:
 
 
 def settle(strikes, portfolio, price, daily):
-    intrinsic = np.maximum(price - strikes, 0)
-    profit = portfolio.quantities @ intrinsic - portfolio.costs.net
-    fees = np.minimum(0.00015 * price, 0.125 * intrinsic)
-    delivery = 0.0 if daily else np.abs(portfolio.quantities) @ fees
-    return Settlement(price, profit, delivery)
+    calls = np.maximum(price - strikes, 0)
+    puts = np.maximum(strikes - price, 0)
+    payoff = portfolio.calls @ calls + portfolio.puts @ puts + portfolio.spot * price
+
+    def fee(q, intrinsic):
+        return np.abs(q) @ np.minimum(0.00015 * price, 0.125 * intrinsic)
+
+    delivery = 0.0 if daily else fee(portfolio.calls, calls) + fee(portfolio.puts, puts)
+    return Settlement(price, payoff - portfolio.costs.net, delivery)

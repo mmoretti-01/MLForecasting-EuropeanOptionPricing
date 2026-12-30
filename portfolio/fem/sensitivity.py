@@ -30,18 +30,17 @@ def profit_sensitivities(basis, forecast: LognormalForecast, weights) -> ProfitS
     if m <= 0 or sigma <= 0 or forecast.years <= 0:
         raise ValueError("Sensitivities require positive mean, annual volatility and time to expiry.")
 
-    # A zero-strike call pays the underlying, so its mean derivative is one.
-    strikes = basis.strikes
-    positive = strikes > 0
-    quantities = basis.B @ weights
-    q = quantities[positive]
+    # Each slope change acts like a call. The initial slope multiplies spot.
+    w = basis._coefficients(weights)
+    slopes = np.r_[-w[0], np.diff(w[1:-1]) / basis.widths, w[-1]]
+    q = np.diff(slopes)
     root_t = np.sqrt(forecast.years)
-    d1 = np.log(m / strikes[positive]) / (sigma * root_t) + 0.5 * sigma * root_t
+    d1 = np.log(m / basis.strikes) / (sigma * root_t) + 0.5 * sigma * root_t
     d2 = d1 - sigma * root_t
     density = np.exp(-0.5 * d1**2) / np.sqrt(2 * np.pi)
 
     # Sum the derivatives of the individual calls using their signed quantities.
-    mean = q @ ndtr(d1) + quantities[~positive].sum()
+    mean = q @ ndtr(d1) + slopes[0]
     volatility = q @ (m * density * root_t)
     mean_mean = q @ (density / (m * sigma * root_t))
     mean_volatility = q @ (-density * d2 / sigma)

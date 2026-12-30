@@ -71,12 +71,6 @@ class ForecastMoments:
     def from_forecast(cls, basis, forecast):
         return cls(*payoff_moments(basis, forecast))
 
-    def interior(self, basis):
-        """Keep only interior hats until the call-only optimiser is replaced."""
-        if len(self.g) == basis.elements - 1:
-            return self
-        return ForecastMoments(self.g[2:-2], self.mass_matrix[2:-2, 2:-2])
-
     def standard_deviation(self, weights):
         return np.sqrt(payoff_variance(weights, self.g, self.mass_matrix))
 

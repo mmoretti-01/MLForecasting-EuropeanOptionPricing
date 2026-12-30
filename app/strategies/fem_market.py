@@ -13,7 +13,7 @@ from data.providers.binance import DATA_FILE, fetch_minute_close
 from options.black_scholes import call_price, put_price
 from portfolio.forecasts import LognormalForecast
 from portfolio.fem import MarketQuotes, PayoffBasis
-from .trading_controls import historical_entry_fee
+from .trading_controls import historical_entry_fee, spot_entry_fee
 from .fem_forecast import expiry_duration, forecast_sources, price_forecast
 
 
@@ -39,8 +39,8 @@ def market_setup():
 
 
 def entry_fee():
-    return st.sidebar.number_input("Entry fee per call", min_value=0.0, value=0.0, step=0.01,
-                                   help="USD per call bought or sold after netting by strike. Exclude delivery fees here. Historical outcomes estimate those separately.")
+    return st.sidebar.number_input("Entry fee per option", min_value=0.0, value=0.0, step=0.01,
+                                   help="USD per option bought or sold after netting by strike. Exclude delivery fees here. Historical outcomes estimate those separately.")
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -94,7 +94,7 @@ def historical_market(default_coin):
     chain = OptionChain(entry, expiry, quotes[quotes.expiration == expiry])
     basis = PayoffBasis.from_strikes(chain.strikes)
     spot = entry_price(coin, entry)
-    st.caption(f"Deribit · {coin} calls · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC · {len(chain.strikes)} strikes")
+    st.caption(f"Deribit · {coin} calls and puts · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC · {len(chain.strikes)} strikes")
     if spot is None:
         st.info("Fetch the historical close or enter the USD index price in the sidebar.")
         with st.expander(f"Archived calls in {coin}", expanded=True):
@@ -109,9 +109,9 @@ def historical_market(default_coin):
 
     st.sidebar.subheader("Execution")
     fee, rate = historical_entry_fee("fem", spot=spot)
-    step = st.sidebar.number_input("Call quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1.0,
+    step = st.sidebar.number_input("Option quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1.0,
                                    step=0.1, format="%.4f", key=f"lot_{coin}", help="Assumed order step for purchases and sales. Check the historical contract rules.")
-    market = MarketQuotes.from_chain(chain, spot, fee, step, rate)
+    market = MarketQuotes.from_chain(chain, spot, fee, step, rate, spot_entry_fee("fem"))
     return MarketSetup(basis, market, spot, forward, benchmark, forecast, coin, expiry)
 
 
@@ -130,8 +130,8 @@ def simulated_market():
     st.sidebar.subheader("Execution")
     fee = entry_fee()
     spread = st.sidebar.number_input("Full bid–ask spread (%)", min_value=0.0, max_value=200.0, value=0.0, step=0.1) / 100
-    step = st.sidebar.number_input("Call quantity increment", min_value=0.0, value=0.0, step=0.1, format="%.4f",
-                                   help="A positive step uses trading limits. Zero allows continuous quantities and the L² method.")
+    step = st.sidebar.number_input("Option quantity increment", min_value=0.0, value=0.0, step=0.1, format="%.4f",
+                                   help="Zero allows fractional options. Spot quantities are continuous.")
 
     controls.markdown("**Strike grid**")
     low = controls.number_input("Minimum strike", min_value=0.01, value=float(spot * 2 / 3) if choice.spot is not None else 60000.0)
@@ -141,9 +141,9 @@ def simulated_market():
         st.warning("Choose a maximum strike above the minimum.")
         st.stop()
     basis = PayoffBasis(low, high, elements)
-    controls.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes. Changing the grid resets manual weights.")
+    controls.caption(f"Element width {basis.h:,.2f} · {elements - 1} interior strikes.")
 
     premiums = np.array([call_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
     puts = np.array([put_price(spot, strike, years, 0, market_vol) for strike in basis.strikes])
-    market = MarketQuotes.simulated(premiums, puts, spot, fee, spread, quantity_step=step)
+    market = MarketQuotes.simulated(premiums, puts, spot, fee, spread, quantity_step=step, spot_fee_rate=spot_entry_fee("fem"))
     return MarketSetup(basis, market, spot, spot, LognormalForecast(spot, market_vol, years), forecast)

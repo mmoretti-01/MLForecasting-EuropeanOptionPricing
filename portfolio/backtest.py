@@ -25,6 +25,7 @@ class BacktestSettings:
     volatility: ForecastConfig | str | None = None
     returns: ForecastConfig | None = None
     fee_rate: float | None = None
+    spot_fee_rate: float = 0.
 
     def choose_expiry(self, entry, expiries):
         day = pd.Timedelta(days=1)
@@ -65,7 +66,7 @@ def no_trade_reason(basis, quotes, moments, limits):
     try:
         if optimise(basis, continuous, moments, limits).expected_profit > 1e-6:
             return "Removing the lot step allows positive expected P&L."
-        if quotes.fee and optimise(basis, replace(continuous, fee=0.), moments, limits).expected_profit > 1e-6:
+        if (quotes.fee or quotes.spot_fee_rate) and optimise(basis, replace(continuous, fee=0., spot_fee_rate=0.), moments, limits).expected_profit > 1e-6:
             return "With continuous sizing, expected P&L becomes positive only after removing fees."
     except ValueError:
         return "No trade. Could not evaluate relaxed limits."
@@ -78,7 +79,7 @@ def construct_portfolio(chain, market, ticker, settings):
         raise ValueError(f"No exact {ticker} close at entry.")
     spot = entry[1]
     basis = PayoffBasis.from_strikes(chain.strikes)
-    quotes = MarketQuotes.from_chain(chain, spot, settings.fee, settings.step, settings.fee_rate)
+    quotes = MarketQuotes.from_chain(chain, spot, settings.fee, settings.step, settings.fee_rate, settings.spot_fee_rate)
     years = chain.time_to_expiry / pd.Timedelta(days=365)
     mean = chain.forward
     if settings.returns:
@@ -119,8 +120,11 @@ def run_backtest(archive, market, settings, progress=None):
             row["Expected"] = result.expected_profit
             row["Entry cost"] = result.costs.net
             row["Entry fees"] = result.costs.fees
-            row["Calls"] = ", ".join(f"{strike:g} × {q:+g}" for strike, q in zip(chain.strikes, result.quantities) if q)
-            if not row["Calls"]:
+            row["Budget used"] = result.costs.budget_used
+            row["Spot quantity"] = result.spot
+            for label, positions in [("Calls", result.calls), ("Puts", result.puts)]:
+                row[label] = ", ".join(f"{strike:g} × {q:+g}" for strike, q in zip(chain.strikes, positions) if q)
+            if not result.quantities.any():
                 row.update({"Status": "No trade", "Reason": reason, "Realised": 0., "Delivery fee": 0., "Net": 0.})
                 continue
 
