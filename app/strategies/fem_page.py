@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from .fem_market import market_setup
+from .trading_controls import trading_controls
 from .fem_outcome import historical_outcome
 from .fem_forecast import show_overview
 from portfolio.fem import ForecastMoments, MarketQuotes, TradingLimits, evaluate, optimise, optimal_weights
@@ -38,29 +39,6 @@ def manual_weights(basis):
     edited = st.data_editor(rows, disabled=["Strike"], column_config=columns, hide_index=True, width="stretch", height=280, key=key)
     st.session_state.fem_manual = edited["Weight"].to_numpy()
     return st.session_state.fem_manual
-
-
-def trading_controls():
-    previous = st.session_state.fem_limits
-    left, right = st.columns(2)
-    quantity = left.number_input("Max calls per strike", min_value=0.0, value=previous.max_quantity, step=0.1, key="fem_quantity_input")
-    loss = right.number_input("Max loss at expiry", min_value=0.0, value=previous.max_loss, step=100.0, key="fem_loss_input")
-    limit = st.checkbox("Limit gross purchase cost", value=previous.max_purchase is not None, key="fem_limit_purchases_input")
-    budget = None
-    if limit:
-        budget = st.number_input("Max gross purchase cost", min_value=0.0, value=st.session_state.get("fem_budget", 1000.0), step=100.0,
-                                 key="fem_budget_input", help="Includes ask prices and fees on purchases. Sales do not increase this budget.")
-        st.session_state.fem_budget = budget
-    limit_risk = st.checkbox("Limit P&L standard deviation", value=previous.max_std is not None, key="fem_risk_input")
-    max_std = None
-    if limit_risk:
-        max_std = st.number_input("Max P&L standard deviation at expiry", min_value=0.0, value=st.session_state.get("fem_std", 500.0),
-                                  step=50.0, key="fem_std_input", help="In the same currency as profit. Zero selects no trade.")
-        st.session_state.fem_std = max_std
-
-    limits = TradingLimits(quantity, loss, budget, max_std)
-    st.session_state.fem_limits = limits
-    return limits
 
 
 def optimised_portfolio(basis, market, moments, edge):
@@ -188,6 +166,8 @@ def render_fem_page():
                               "Call quantity": result.quantities,
                               "Unit hat cost": np.r_[np.nan, unit_costs, np.nan], "Midpoint edge": np.r_[np.nan, edge, np.nan]})
         if historical:
+            calls["Buy fee per call"] = market.entry_fees(market.ask)
+            calls["Sell fee per call"] = market.entry_fees(market.bid)
             calls["Bid size"] = market.bid_size
             calls["Ask size"] = market.ask_size
             st.caption("Midpoint edges are blank when a required quote is missing. The optimiser uses each available side independently.")

@@ -11,12 +11,14 @@ from data.option_data import OptionData, REPLAY_MINUTES
 
 def render_option_archive():
     st.subheader("Historical Deribit options")
-    st.caption("Free Tardis replay covers the first day of each month. We use 07:50–08:00 UTC to build each historical snapshot.")
+    st.caption("Free Tardis replay covers the first day of each month. Snapshots use the latest ticker received before 08:00 UTC.")
     yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
     left, middle, right = st.columns(3)
     coin = left.selectbox("Underlying", ("BTC", "ETH"))
     start = middle.date_input("From (UTC)", value=yesterday.replace(day=1), max_value=yesterday)
     end = right.date_input("Through (UTC)", value=yesterday, max_value=yesterday)
+    minutes = st.selectbox("Replay length (minutes)", [1, 5, 10],
+                           help="Applies to new downloads only. Longer replays can capture less frequently updated contracts.")
     age = st.number_input("Maximum quote age (minutes)", min_value=1, max_value=REPLAY_MINUTES, value=5,
                           help="Applied when reading saved snapshots. Changing this limit never downloads data.")
     archive = OptionData(coin, age)
@@ -30,7 +32,7 @@ def render_option_archive():
     if st.button("Fetch missing option snapshots", type="primary", disabled=not days):
         progress = st.progress(0)
         try:
-            count = update_options(archive, start, end, lambda fraction, message: progress.progress(fraction, text=message))
+            count = update_options(archive, start, end, lambda fraction, message: progress.progress(fraction, text=message), minutes)
             st.session_state.option_update_message = f"Saved {count} {coin} snapshots."
             st.rerun()
         except Exception as error:

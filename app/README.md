@@ -129,7 +129,8 @@ Open **Archive → Options**, choose BTC or ETH and set a historical date range.
 **Fetch missing option snapshots** requests only completed first days of
 the month from the free [Tardis Deribit archive](https://docs.tardis.dev/historical-data-details/deribit).
 The app streams the [ticker replay](https://docs.tardis.dev/api/http-api-reference)
-from 07:50 up to 08:00 UTC. Progress follows message arrival time.
+from 07:59 up to 08:00 UTC by default. Choose 5 or 10 minutes for a longer replay.
+Changing replay length affects new downloads only.
 Each completed day becomes one
 `data/local/options/BTC/YYYY-MM-DD.parquet` file (or the ETH equivalent).
 Existing days are skipped. Browsing and changing filters work offline.
@@ -158,13 +159,16 @@ Skip missing expiries. An available horizon counts a date with at least
 one eligible contract, without testing liquidity or portfolio feasibility.
 
 Use the saved calls in the FEM optimiser with a USD index price observed
-at entry and a fee in USD per call.
+at entry. Historical Strategy and Backtesting default to 0.03% of entry
+spot, capped at 12.5% of the execution premium on each side. The rate
+is an editable assumption across dates. Choose fixed USD per call to
+reproduce earlier runs without the cap. Delivery fees are separate.
 
 ```python
 from portfolio.fem import MarketQuotes, PayoffBasis
 
 basis = PayoffBasis.from_strikes(chain.strikes)
-market = MarketQuotes.from_chain(chain, index_price, fee=0)
+market = MarketQuotes.from_chain(chain, index_price, fee_rate=0.0003)
 ```
 
 Pass this basis and market to `optimise` or `efficient_frontier`. Purchases
@@ -262,3 +266,31 @@ on each net call position. Friday expiries assume 0.015% of settlement
 capped at 12.5% of intrinsic value. Other expiries assume daily exemption.
 This approximation does not reconstruct historical fee schedules. The
 optimiser, expected P&L and risk limits exclude delivery fees.
+
+### Backtesting
+
+Select **Backtesting** and choose a coin, forecast sources and fixed trading
+limits. The preferred expiry defaults to 14 days. Each observation uses
+the closest eligible expiry from 11 through 18 days, with earlier dates
+winning ties. To require one exact expiry set all three inputs equal.
+The actual expiry determines each forecast horizon. Saved models use the
+same walk-forward procedure as Strategy, including the final refit.
+
+**Run backtest** evaluates the local snapshots in chronological order.
+The comparison uses P&L before delivery fees. The cumulative chart and
+maximum drawdown use net results at settlement, starting at zero. They
+cannot show losses between entry and expiry. Each portfolio receives
+the same limits even when a wider expiry range allows overlap. Skipped
+observations have no effect on the totals. A no-trade decision earns zero.
+
+In **Backtesting → Volatility**, choose a saved configuration or a direct
+benchmark. Persistence uses the preceding horizon of realised volatility.
+EWMA applies the existing daily decay to all closes through entry.
+HAR-RV and GARCH use saved training windows or custom windows. Custom
+folds and the final test each span one day more than the maximum horizon.
+HAR-RV uses the saved HAR windows when present and otherwise 1, 7 and 30 days.
+
+**Why no trade?** checks whether removing the lot increment allows a
+profitable portfolio, then whether also removing entry fees helps. Prices,
+sizes and risk limits stay fixed. These comparisons never change the actual
+backtest trades or use realised outcomes to choose positions.

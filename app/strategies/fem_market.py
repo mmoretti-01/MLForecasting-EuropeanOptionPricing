@@ -13,6 +13,7 @@ from data.providers.binance import DATA_FILE, fetch_minute_close
 from options.black_scholes import call_price
 from portfolio.forecasts import LognormalForecast
 from portfolio.fem import MarketQuotes, PayoffBasis
+from .trading_controls import historical_entry_fee
 from .fem_forecast import expiry_duration, forecast_sources, price_forecast
 
 
@@ -107,10 +108,10 @@ def historical_market(default_coin):
     forecast = price_forecast(choice, spot, years, forward, benchmark.volatility if benchmark else None)
 
     st.sidebar.subheader("Execution")
-    fee = entry_fee()
+    fee, rate = historical_entry_fee("fem", spot=spot)
     step = st.sidebar.number_input("Call quantity increment", min_value=0.0001, value=0.1 if coin == "BTC" else 1.0,
                                    step=0.1, format="%.4f", key=f"lot_{coin}", help="Assumed order step for purchases and sales. Check the historical contract rules.")
-    market = MarketQuotes.from_chain(chain, spot, fee, step)
+    market = MarketQuotes.from_chain(chain, spot, fee, step, rate)
     return MarketSetup(basis, market, spot, forward, benchmark, forecast, coin, expiry)
 
 

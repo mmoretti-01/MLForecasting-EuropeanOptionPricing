@@ -44,6 +44,7 @@ class MarketQuotes:
     bid_size: np.ndarray | None = None
     ask_size: np.ndarray | None = None
     quantity_step: float = 0.0
+    cap_entry_fee: bool = False
 
     def __post_init__(self):
         if not np.isfinite(self.quantity_step) or self.quantity_step < 0:
@@ -51,10 +52,12 @@ class MarketQuotes:
         object.__setattr__(self, "premiums", np.asarray(self.premiums, dtype=float))
 
     @classmethod
-    def from_chain(cls, chain, index_price, fee=0, quantity_step=0):
-        """Convert coin premiums to USD at entry. The fee is in USD per call."""
+    def from_chain(cls, chain, index_price, fee=0, quantity_step=0, fee_rate=None):
+        """A decimal rate overrides the fixed USD fee and activates the premium cap."""
         if not np.isfinite(index_price) or index_price <= 0:
             raise ValueError("Provide a positive USD index price at entry.")
+        if fee_rate is not None:
+            fee = index_price * fee_rate
         calls = chain.calls.reindex(chain.strikes)
         prices = calls[["bid_price", "ask_price"]].to_numpy(dtype=float, na_value=np.nan)
         bid, ask = np.where(prices > 0, prices * index_price, np.nan).T
@@ -64,7 +67,7 @@ class MarketQuotes:
         valid = np.isfinite(sizes) & (sizes > 0) & (prices > 0)
         bid_size, ask_size = np.where(valid, sizes, 0).T
         return cls((bid + ask) / 2, fee, strikes=chain.strikes, _quotes=(bid, ask), bid_size=bid_size, ask_size=ask_size,
-                   quantity_step=quantity_step)
+                   quantity_step=quantity_step, cap_entry_fee=fee_rate is not None)
 
     def quantity_caps(self, maximum):
         """Buys take the ask and sales take the bid."""
@@ -101,11 +104,19 @@ class MarketQuotes:
         available = np.fmax(self.bid, self.ask)
         return np.where(np.isnan(self.premiums), np.nan_to_num(available), self.premiums)
 
+    def entry_fees(self, prices):
+        if self.cap_entry_fee:
+            return np.minimum(self.fee, 0.125 * prices)
+        return np.full_like(prices, self.fee, dtype=float)
+
     @property
-    def charge(self):
-        if self._quotes is not None:
-            return self.fee + np.nan_to_num(self.ask - self.bid) / 2
-        return execution_charge(self.premiums, self.fee, self.spread)
+    def charges(self):
+        """Costs relative to the reference price, separately for buys and sales."""
+        half_spread = np.nan_to_num(self.ask - self.bid) / 2
+        buy = half_spread + self.entry_fees(self.ask)
+        sell = half_spread + self.entry_fees(self.bid)
+        # Absent quote sides already have a zero quantity limit.
+        return np.nan_to_num(buy), np.nan_to_num(sell)
 
     def check_grid(self, basis):
         if self.strikes is not None and not np.array_equal(self.strikes, basis.strikes):
@@ -124,9 +135,11 @@ class MarketQuotes:
         if exceeded.any():
             strike = self.strikes[exceeded][0]
             raise ValueError(f"Position exceeds displayed size at strike {strike:,.2f}.")
-        purchases = (self.ask[buys] + self.fee) @ q[buys]
-        proceeds = (self.bid[sales] - self.fee) @ -q[sales]
+        buy_fees = self.entry_fees(self.ask[buys]) @ q[buys]
+        sell_fees = self.entry_fees(self.bid[sales]) @ -q[sales]
+        purchases = self.ask[buys] @ q[buys] + buy_fees
+        proceeds = self.bid[sales] @ -q[sales] - sell_fees
         # The spread relative to a midpoint is unknown for any one-sided trade.
         traded = q != 0
         spread_cost = (self.ask - self.bid)[traded] @ np.abs(q[traded]) / 2
-        return EntryCosts(purchases, proceeds, self.fee * np.abs(q).sum(), spread_cost)
+        return EntryCosts(purchases, proceeds, buy_fees + sell_fees, spread_cost)

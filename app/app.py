@@ -13,6 +13,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(1, str(PROJECT_DIR))
 
 from archive_page import render_archive_page
+from backtesting_page import render_backtesting_page
 from correlation_page import render_correlation_page
 from common import read_archive_info
 from forecasting.forecasting_page import render_forecasting_page
@@ -27,10 +28,14 @@ st.set_page_config(page_title="No Idea", page_icon="📈", layout="wide")
 st.title("No Idea")
 st.caption("Build strategies, price options, forecast outcomes and explore market data.")
 
-pages = ("Strategy", "Option pricing", "Forecasting", "Correlations", "Plot", "Archive")
+pages = ("Strategy", "Backtesting", "Option pricing", "Forecasting", "Correlations", "Plot", "Archive")
 mode = st.sidebar.radio("Analysis", pages)
 if mode == "Strategy":
     render_strategies_page()
+    st.stop()
+
+if mode == "Backtesting":
+    render_backtesting_page()
     st.stop()
 
 if mode == "Option pricing":

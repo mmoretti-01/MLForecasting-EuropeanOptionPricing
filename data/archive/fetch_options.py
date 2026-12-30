@@ -15,7 +15,7 @@ def missing_days(archive, start, end):
     return [day for day in days if not archive.path(day).exists()]
 
 
-def update_options(archive, start, end, progress_callback=None):
+def update_options(archive, start, end, progress_callback=None, minutes=1):
     days = missing_days(archive, start, end)
     archive.folder.mkdir(parents=True, exist_ok=True)
     for i, day in enumerate(days):
@@ -24,7 +24,7 @@ def update_options(archive, start, end, progress_callback=None):
                 progress_callback((i + fraction) / len(days), f"{archive.coin} · {day:%Y-%m-%d} · {message}")
 
         report(0, "Requesting ticker replay…")
-        quotes = fetch_snapshot(archive.coin, day, report)
+        quotes = fetch_snapshot(archive.coin, day, report, minutes)
         # An interrupted write must never appear as an archived day.
         with TemporaryDirectory(dir=archive.folder) as temp:
             path = Path(temp) / "snapshot.parquet"

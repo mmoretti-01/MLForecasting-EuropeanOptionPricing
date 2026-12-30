@@ -120,16 +120,16 @@ def _linear_solution(basis, market, limits, edge, unit_costs):
     bounds = [(None, None)] * m + [(0, cap) for cap in caps]
 
     # Add the fee and any half-spread to the reference cost.
-    charge = market.charge
-    objective = np.r_[-np.asarray(edge), charge, charge]
-    cost = np.r_[unit_costs, charge, charge]
+    buy_charge, sell_charge = market.charges
+    objective = np.r_[-np.asarray(edge), buy_charge, sell_charge]
+    cost = np.r_[unit_costs, buy_charge, sell_charge]
 
     # Loss is entry cost minus height at each interior strike, and entry cost in the tails.
     losses = cost - np.eye(m, len(cost))
     A = np.vstack([losses, cost])
     b = np.full(m + 1, limits.max_loss)
     if limits.max_purchase is not None:
-        purchases = np.r_[np.zeros(m), market.reference_prices + charge, np.zeros(n)]
+        purchases = np.r_[np.zeros(m), market.reference_prices + buy_charge, np.zeros(n)]
         A = np.vstack([A, purchases])
         b = np.r_[b, limits.max_purchase]
 
