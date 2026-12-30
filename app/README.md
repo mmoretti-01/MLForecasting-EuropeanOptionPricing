@@ -99,6 +99,13 @@ Zero selects no trade. Continuous portfolios use a second-order cone for
 the risk limit. Discrete option lots use successive linear risk constraints
 while the spot position stays continuous.
 
+For discrete lots, **Portfolio search time (seconds)** sets a 10, 30 or
+60 second search budget. If the search times out, the playground can show
+a **Feasible portfolio** after checking the final trades against your limits.
+Its expected profit may be below the optimum. Increase the search time to
+try again. Backtests still skip timed-out solves and the frontier flags
+unfinished samples.
+
 Open **Efficient frontier** to compare expected profit after costs with
 P&L standard deviation. Previewing a different risk level leaves the
 current portfolio unchanged. Lines between sampled points are visual guides.

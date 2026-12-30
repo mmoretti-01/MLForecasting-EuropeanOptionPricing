@@ -3,16 +3,22 @@
 import numpy as np
 import pandas as pd
 import streamlit as st
+from scipy.sparse import csr_matrix
 
 from .fem_market import market_setup
 from .trading_controls import trading_controls
 from .fem_outcome import historical_outcome
 from .fem_forecast import show_overview
 from portfolio.fem import ForecastMoments, TradingLimits, optimise
+from portfolio.fem.solvers import SolverTimeout
 from .fem_comparison import plot_comparison
 from .fem_frontier import plot_frontier
 from .fem_plot import plot_experiment
 from .fem_scenarios import plot_scenarios
+
+
+solve_portfolio = st.cache_data(optimise, show_spinner="Optimising the portfolio…", max_entries=4,
+                                hash_funcs={csr_matrix: lambda matrix: matrix.toarray()})
 
 
 def show_positions(basis, result, coin):
@@ -65,16 +71,22 @@ def render_fem_page():
     inputs, results = st.columns([3, 2], gap="large")
     with inputs:
         limits = trading_controls(historical=historical)
+        seconds = st.selectbox("Portfolio search time (seconds)", [10, 30, 60]) if market.quantity_step else 10
         try:
-            result = optimise(basis, market, moments, limits)
+            result = solve_portfolio(basis, market, moments, limits, time_limit=seconds, allow_partial=True)
+        except SolverTimeout:
+            st.warning(f"No verified portfolio was found within {seconds} seconds. Try a longer search or a smaller strike grid.")
+            return
         except ValueError as error:
             st.error(f"Could not optimise the portfolio. {error}")
             return
-        if not result.quantities.any():
+        if not result.optimal:
+            st.warning(f"The {seconds}-second search ended before optimality was proven. The displayed trades satisfy your limits.")
+        elif not result.quantities.any():
             st.info("No trade is optimal under these assumptions and limits.")
         show_positions(basis, result, setup.coin)
     with results:
-        st.markdown("**Optimal portfolio**")
+        st.markdown("**Optimal portfolio**" if result.optimal else "**Feasible portfolio**")
         show_metrics(result)
         if limits.max_std and result.multiplier is not None:
             st.caption(f"Expected profit per extra dollar of risk at this limit is {2 * limits.max_std * result.multiplier:.3f}.")

@@ -24,6 +24,7 @@ class OptimisationResult:
     expected_payoff: float
     standard_deviation: float
     multiplier: float | None = None
+    optimal: bool = True
 
     @property
     def quantities(self):
@@ -73,11 +74,23 @@ def _portfolio(basis, market, forecast, limits, solution, multiplier):
     return result
 
 
-def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: TradingLimits) -> OptimisationResult:
+def optimise(basis, market: MarketQuotes, forecast: ForecastMoments, limits: TradingLimits, *,
+             time_limit=10, allow_partial=False) -> OptimisationResult:
     problem = build_problem(basis, market, forecast, limits)
     if limits.max_std == 0:
         return evaluate(basis, market, forecast, np.zeros(basis.A.shape[1]))
-    solution, multiplier = solve(problem)
+    try:
+        solution, multiplier = solve(problem, time_limit)
+    except SolverTimeout as error:
+        if not allow_partial or error.candidate is None:
+            raise
+        partial = _portfolio(basis, market, forecast, limits, error.candidate, None)
+        # Verify actual trades after rounding, netting and recomputing the payoff.
+        q = partial.quantities
+        z = np.r_[partial.weights, np.maximum(q, 0), np.maximum(-q, 0)]
+        if not np.isfinite(z).all() or np.any(z > problem.upper + 1e-8) or np.any(problem.A @ z > problem.b + 1e-6):
+            raise
+        return replace(partial, optimal=False)
     return _portfolio(basis, market, forecast, limits, solution, multiplier)
 
 
@@ -88,7 +101,7 @@ def efficient_frontier(basis, market, forecast, limits, extra_risks=(), samples=
 
 def frontier_samples(basis, market, forecast, limits, extra_risks=(), samples=7, current=None):
     """Return verified portfolios and any risk caps that timed out."""
-    best = current if limits.max_std is None else None
+    best = current if limits.max_std is None and current is not None and current.optimal else None
     skipped = []
     limits = replace(limits, max_std=None)
     problem = build_problem(basis, market, forecast, limits)

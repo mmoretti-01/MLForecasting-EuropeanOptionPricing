@@ -14,13 +14,21 @@ from .constraints import PortfolioProblem
 class SolverTimeout(ValueError):
     """No proven solution within the time budget."""
 
+    def __init__(self, message, candidate=None):
+        super().__init__(message)
+        self.candidate = candidate
 
-def solve(problem: PortfolioProblem):
+
+def solve(problem: PortfolioProblem, time_limit=10):
     """Return the full solution in original units and the variance multiplier, if defined."""
     if problem.max_std is not None and (problem.max_std < 0 or problem.covariance is None):
         raise ValueError("A risk limit requires a nonnegative cap and a covariance matrix.")
     if problem.steps.any():
-        return _linear_solution(problem), None
+        cuts = []
+        if problem.max_std is not None:
+            continuous = risk_solver(replace(problem, steps=np.zeros_like(problem.steps)))
+            _seed_cut(continuous, problem.covariance, problem.max_std, cuts)
+        return _linear_solution(problem, cuts, time_limit), None
     if problem.max_std is not None:
         return risk_solver(problem)(problem.max_std)
     return _linear_solution(problem), 0.0
@@ -35,6 +43,17 @@ def _risk_tangent(covariance, z):
     if risk > 0:
         cut[:m] = gradient / risk
     return risk, cut
+
+
+def _seed_cut(continuous, covariance, cap, cuts):
+    """Start the lot search near the continuous risk boundary."""
+    try:
+        z, _ = continuous(cap)
+    except ValueError:
+        return  # Optional. The integer solver can generate its own cuts.
+    risk, cut = _risk_tangent(covariance, z)
+    if risk > 0:
+        cuts.append(cut)
 
 
 def _linear_solution(problem, cuts=None, time_limit=10):
@@ -58,28 +77,37 @@ def _linear_solution(problem, cuts=None, time_limit=10):
     bounds[integer, 0] = np.ceil(bounds[integer, 0] - 1e-10)
     bounds[integer, 1] = np.floor(bounds[integer, 1] + 1e-10)
 
+    # Get risk cuts quickly before spending the remaining time proving optimality.
+    candidate = None
+    quick = problem.max_std is not None
     deadline = monotonic() + time_limit
     while monotonic() < deadline:
-        options = {"time_limit": max(0.01, deadline - monotonic()), "mip_rel_gap": 0.0} if integer.any() else {}
+        remaining = max(0.01, deadline - monotonic())
+        options = {"time_limit": min(remaining, 0.6) if quick else remaining, "mip_rel_gap": 0.02 if quick else 0.}
         result = linprog(objective, A_ub=A, b_ub=b, A_eq=replication, b_eq=rhs,
-                         bounds=bounds, integrality=integer, options=options)
-        if result.status == 1:
-            raise SolverTimeout("Lot-size optimisation reached its time limit.")
-        if not result.success:
+                         bounds=bounds, integrality=integer, options=options if integer.any() else {})
+        if result.status == 1 and result.x is None:
+            if not quick:
+                break
+            quick = False
+            continue
+        if not result.success and result.status != 1:
             raise ValueError(result.message)
         z = scale * result.x
-        if problem.max_std is None:
+        if problem.max_std is not None:
+            risk, cut = _risk_tangent(problem.covariance, z)
+            if risk > problem.max_std + 1e-6:
+                cuts.append(cut)
+                A = np.vstack([A, cut * scale])
+                b = np.r_[b, problem.max_std]
+                continue
+        if result.success and (not quick or result.mip_gap == 0):
             return z
+        if candidate is None or problem.objective @ z < problem.objective @ candidate:
+            candidate = z
+        quick = False
 
-        # A tangent to the standard deviation excludes this point but keeps every feasible one.
-        risk, cut = _risk_tangent(problem.covariance, z)
-        if risk <= problem.max_std + 1e-6:
-            return z
-        cuts.append(cut)
-        A = np.vstack([A, cut * scale])
-        b = np.r_[b, problem.max_std]
-
-    raise SolverTimeout("Lot-size optimisation reached its time limit.")
+    raise SolverTimeout("Lot-size optimisation reached its time limit.", candidate)
 
 
 def lot_frontier_solver(problem):
@@ -91,15 +119,7 @@ def lot_frontier_solver(problem):
     def solve_cap(cap):
         if monotonic() >= deadline:
             raise SolverTimeout("Frontier time limit reached.")
-        # The relaxed optimum gives a useful tangent before the first integer solve.
-        try:
-            z, _ = continuous(cap)
-        except ValueError:
-            pass  # The integer solve can start without this optional tangent.
-        else:
-            risk, cut = _risk_tangent(problem.covariance, z)
-            if risk > 0:
-                cuts.append(cut)
+        _seed_cut(continuous, problem.covariance, cap, cuts)
         remaining = min(10, deadline - monotonic())
         return _linear_solution(replace(problem, max_std=cap), cuts, remaining), None
 

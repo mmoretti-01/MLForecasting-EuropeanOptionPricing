@@ -39,7 +39,7 @@ def plot_comparison(basis, weights, forecast, market, edge):
         fig.add_scatter(x=prices, y=values, mode="lines", line_width=0, fill="tozeroy", fillcolor=colour, hoverinfo="skip", showlegend=False, row=2, col=1)
     curve(2, difference, "Density difference", "#8194a8")
     curve(2, projected, "FEM projection", "#a478ed", "dash")
-    curve(3, basis.payoff(prices, weights), "Optimal", "#e59328")
+    curve(3, basis.payoff(prices, weights), "Portfolio", "#e59328")
     for strike in (basis.minimum_strike, basis.maximum_strike):
         fig.add_vline(x=strike, line_dash="dot", line_width=1, line_color="#94a3b8")
 
