@@ -45,6 +45,18 @@ def save_config(config):
     if any((c.ticker, c.task, c.interval, c.name) == (config.ticker, config.task, config.interval, config.name) for c in configs):
         raise ValueError("This name already exists for this ticker, target and interval. Choose another name.")
     configs.append(config)
+    _write_configs(configs)
+
+
+def delete_config(config):
+    configs = load_configs()
+    if config not in configs:
+        raise ValueError("This configuration has changed or was already deleted. Refresh the page.")
+    configs.remove(config)
+    _write_configs(configs)
+
+
+def _write_configs(configs):
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary = CONFIG_FILE.with_suffix(".tmp")
     temporary.write_text(json.dumps([asdict(c) for c in configs], indent=2))

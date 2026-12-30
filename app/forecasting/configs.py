@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from ml.config import ForecastConfig, load_configs, save_config
+from ml.config import ForecastConfig, delete_config, load_configs, save_config
 
 
 def choose_config(ticker, task, interval):
@@ -17,6 +17,24 @@ def choose_config(ticker, task, interval):
     if config:
         st.sidebar.caption(f"{ticker} · {interval} · {config.selected_model.replace('_', ' ').title()} · {config.window} bars")
         st.sidebar.caption("Features · " + ", ".join(config.features))
+    if configs:
+        with st.sidebar.popover("Delete configuration"):
+            labels = [f"{c.name} · {c.ticker} · {c.task} · {c.interval}" for c in configs]
+            index = configs.index(config) if config else None
+            selected = st.selectbox("Saved configurations across all markets", labels, index=index, placeholder="Choose a configuration")
+            if selected:
+                target = configs[labels.index(selected)]
+                st.warning(f"Permanently delete {selected}?")
+                if st.button("Confirm deletion", key=f"delete_{selected}"):
+                    try:
+                        delete_config(target)
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        st.error(f"Could not delete configuration. {error}")
+                    else:
+                        st.session_state.config_deleted = selected
+                        st.rerun()
+    if "config_deleted" in st.session_state:
+        st.sidebar.success(f"Deleted {st.session_state.pop('config_deleted')}.")
     return config
 
 

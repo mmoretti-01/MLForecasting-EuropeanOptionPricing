@@ -74,7 +74,6 @@ def predict_variances(train, test, features, target, model_names, tree_max_depth
     }
     if forecasts["GARCH"] is None:
         del forecasts["GARCH"]
-        print("GARCH did not converge. Skipping it for this fit.")
     if har_features:
         forecasts["HAR-RV"] = har_variance_forecast(train, test, target, har_features)
     transformed_train = train.copy()

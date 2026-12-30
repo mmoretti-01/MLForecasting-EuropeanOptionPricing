@@ -69,17 +69,12 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
         result = ValidationResult(fold + 1, test["timestamp"].min(), test["timestamp"].max(), len(train), len(test),
                                   scores, non_overlapping(test, ends))
         validation_results.append(result)
-        print(f"Validation fold {fold + 1}: training rows={len(train)}, test rows={len(test)}")
-        for name, score in scores.items():
-            print(f"{name}: {score:.4f}")
 
-    print("Average validation scores:")
     average_scores = {}
     for name in validation_results[0].scores:
         if not all(name in result.scores for result in validation_results):
             continue
         average_scores[name] = sum(result.scores[name] for result in validation_results) / len(validation_results)
-        print(f"{name}: {average_scores[name]:.4f}")
 
     train = training_data(dataset, final_start, horizon_duration, validation, final_end)
     test = dataset[(dataset["timestamp"] >= final_start) & (ends <= final_end)]
@@ -93,9 +88,6 @@ def evaluate_walk_forward(dataset, train_task, features, target, horizon, interv
         final_predictions = {}
     if progress_callback:
         progress_callback(1.0, "Completed final test")
-    print(f"Final test: training rows={len(train)}, test rows={len(test)}")
-    for name, score in final_scores.items():
-        print(f"{name}: {score:.4f}")
     final_test = FinalTestResult(
         test_start=test["timestamp"].min(),
         test_end=test["timestamp"].max(),
