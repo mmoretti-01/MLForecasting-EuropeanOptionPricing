@@ -1,7 +1,5 @@
 """Shared choices and small UI helpers for the Streamlit pages."""
 
-from pathlib import Path
-
 import pandas as pd
 import streamlit as st
 
@@ -10,25 +8,40 @@ from analysis.candle_features import OHLCV_FEATURES, TRADE_FEATURES
 
 
 STOCK_TICKERS = (
-    "MSFT", "GOOGL", "AMZN", "META", "ORCL", "PLTR", "NVDA", "AMD",
-    "AVGO", "TSM", "ASML", "MU", "ANET", "DELL", "VRT", "ETN",
-    "EQIX", "DLR", "CEG",
+    "MSFT",
+    "GOOGL",
+    "AMZN",
+    "META",
+    "ORCL",
+    "PLTR",
+    "NVDA",
+    "AMD",
+    "AVGO",
+    "TSM",
+    "ASML",
+    "MU",
+    "ANET",
+    "DELL",
+    "VRT",
+    "ETN",
+    "EQIX",
+    "DLR",
+    "CEG",
 )
 CRYPTO_TICKERS = (
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "TRXUSDT", "DOGEUSDT", "ADAUSDT",
-    "LINKUSDT", "AVAXUSDT", "LTCUSDT", "BCHUSDT", "DOTUSDT",
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "TRXUSDT",
+    "DOGEUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "AVAXUSDT",
+    "LTCUSDT",
+    "BCHUSDT",
+    "DOTUSDT",
 )
-PLOT_OPTIONS = {
-    "Price": "plot_stock",
-    "Compare two tickers": "compare_stocks",
-    "High and low prices": "plot_high_low",
-    "Returns": "plot_returns",
-    "High-low range": "plot_high_low_range",
-    "Volatility": "plot_volatility",
-    "Volatility only": "plot_volatility_only",
-    "Feature analysis": "plot_features",
-    "Rolling correlation": "plot_rolling_correlation",
-}
+PLOT_OPTIONS = ("Price", "Volatility", "Feature analysis")
 ML_FEATURES = (
     "simple_return",
     "rolling_volatility",
@@ -49,6 +62,12 @@ def history_limit(market, interval):
 
 
 def read_archive_info(data_file, infer_interval=False):
+    return _archive_info(data_file, infer_interval, data_file.stat().st_mtime_ns)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _archive_info(data_file, infer_interval, modified_ns):
+    """Cache metadata until the archive changes, without retaining candle arrays."""
     market = MarketData(data_file)
     timestamps = market.timestamp_strings
     interval = market.interval
@@ -67,9 +86,6 @@ def read_archive_info(data_file, infer_interval=False):
     }
 
 
-read_crypto_archive_info = read_archive_info
-
-
 def scaled_progress(progress_bar, status, start, end):
     def update(fraction, message):
         fraction = max(0.0, min(1.0, fraction))
@@ -84,14 +100,36 @@ def copy_widget_value(source_key, destination_key):
     st.session_state[destination_key] = st.session_state[source_key]
 
 
-def slider_with_number(label, min_value, max_value, value, key, step=1):
+def slider_with_number(label, min_value, max_value, value, key, step=1, container=None):
+    container = container or st
+    if min_value == max_value:
+        container.caption(f"{label} · {min_value}")
+        return min_value
     slider_key = f"{key}_slider"
     number_key = f"{key}_number"
-    current_value = st.session_state.get(number_key, st.session_state.get(slider_key, value))
+    current_value = st.session_state.get(number_key, st.session_state.get(key, value))
     current_value = max(min_value, min(max_value, current_value))
     st.session_state[slider_key] = current_value
     st.session_state[number_key] = current_value
-    slider_column, number_column = st.columns((4, 1))
-    slider_column.slider(label, min_value=min_value, max_value=max_value, step=step, key=slider_key, on_change=copy_widget_value, args=(slider_key, number_key))
-    number_column.number_input(label, min_value=min_value, max_value=max_value, step=step, key=number_key, on_change=copy_widget_value, args=(number_key, slider_key), label_visibility="collapsed")
-    return st.session_state[number_key]
+    slider_column, number_column = container.columns((4, 1))
+    slider_column.slider(
+        label,
+        min_value=min_value,
+        max_value=max_value,
+        step=step,
+        key=slider_key,
+        on_change=copy_widget_value,
+        args=(slider_key, number_key),
+    )
+    number_column.number_input(
+        label,
+        min_value=min_value,
+        max_value=max_value,
+        step=step,
+        key=number_key,
+        on_change=copy_widget_value,
+        args=(number_key, slider_key),
+        label_visibility="collapsed",
+    )
+    st.session_state[key] = current_value
+    return current_value

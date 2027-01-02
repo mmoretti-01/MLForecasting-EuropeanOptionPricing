@@ -57,7 +57,6 @@ def plot_experiment(basis, result, distribution, benchmark=None, outcome=None):
         fig.add_scatter(x=[outcome.price], y=[outcome.profit], mode="markers", name="Expiry P&L",
                         marker=dict(size=13, symbol="diamond", color="#e69f35"),
                         hovertemplate="Expiry %{x:,.2f} · after delivery fee %{y:,.2f}<extra></extra>", row=2, col=1)
-        st.caption("The orange diamond shows expiry P&L after the estimated delivery fee. The blue curve includes the same fee.")
     if show_positions:
         active = (result.calls != 0) | (result.puts != 0)
         strikes = basis.strikes[active]
@@ -66,7 +65,6 @@ def plot_experiment(basis, result, distribution, benchmark=None, outcome=None):
         fig.add_scatter(x=strikes, y=heights if show_payoff else heights - cost, text=labels,
                         mode="markers+text" if len(labels) <= 6 else "markers", marker=dict(size=9, color="#a478ed"),
                         textposition="top center", cliponaxis=False, hovertemplate="%{text} at %{x:,.2f}<extra></extra>", row=2, col=1)
-        st.caption(f"Spot position {result.spot:+.8g} units. Hover over a marker to see the positions at that strike.")
     for values, colour in [(np.maximum(weighted, 0), "#0d9488"), (np.minimum(weighted, 0), "#e05d47")]:
         fig.add_scatter(x=prices, y=values, mode="lines", line_color=colour, fill="tozeroy", hoverinfo="skip", row=3, col=1)
     fig.add_scatter(x=prices, y=weighted, name="Weighted P&L", mode="lines", line_width=0, row=3, col=1)
@@ -77,4 +75,3 @@ def plot_experiment(basis, result, distribution, benchmark=None, outcome=None):
     fig.update_xaxes(title_text="Underlying price at expiration", row=3, col=1)
     fig.update_yaxes(rangemode="tozero")
     st.plotly_chart(fig, width="stretch")
-    st.caption("The signed area under weighted P&L gives expected profit. The chart spans at least 99% of forecast probability. Calculations include the tails.")

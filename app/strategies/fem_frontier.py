@@ -8,17 +8,15 @@ from scipy.sparse import csr_matrix
 from portfolio.fem.optimisation import frontier_samples
 
 
+def sparse_key(matrix):
+    return matrix.shape, matrix.indptr, matrix.indices, matrix.data
+
+
 frontier_points = st.cache_data(frontier_samples, show_spinner="Calculating the efficient frontier…",
-                                max_entries=8, hash_funcs={csr_matrix: lambda matrix: matrix.toarray()})
+                                max_entries=8, hash_funcs={csr_matrix: sparse_key})
 
 
 def plot_frontier(basis, market, moments, limits, current):
-    budget = limits.max_purchase
-    budget_label = "unlimited" if budget is None else f"{budget:,.2f}"
-    sizes = "displayed bid and ask sizes" if market.strikes is not None else f"{limits.max_quantity:g} options per strike and type"
-    st.caption(f"Trading limits · {sizes} · maximum loss {limits.max_loss:,.2f} · capital budget {budget_label}. "
-               "Only the P&L standard deviation limit varies. Edit limits under Portfolio construction.")
-
     samples = 7
     if market.quantity_step:
         samples = st.selectbox("Risk budgets to sample", [7, 13, 21], help="More budgets can reveal other portfolios but take longer to optimise.")
@@ -37,9 +35,6 @@ def plot_frontier(basis, market, moments, limits, current):
     risks = np.array([point.standard_deviation for point in points])
     profits = np.array([point.expected_profit for point in points])
     fig = go.Figure()
-    if market.quantity_step:
-        st.caption(f"{len(points)} distinct portfolios · {market.quantity_step:g} options per step. Dots show attainable portfolios. "
-                   "Straight lines connect the sampled portfolios as a visual guide.")
     fig.add_scatter(x=risks, y=profits, mode="lines+markers", name="Sampled frontier" if market.quantity_step else "Efficient frontier",
                     line=dict(color="#0d9488", shape="linear", width=2),
                     marker=dict(size=9, color="#0d9488"), text=[p.status.value for p in points],
@@ -72,7 +67,6 @@ def plot_frontier(basis, market, moments, limits, current):
     left.metric("Inspected risk", f"{risks[index]:,.2f}")
     middle.metric("Inspected expected profit", f"{profits[index]:,.2f}")
     selected = points[index]
-    st.caption(f"Inspected portfolio · {selected.status.value}")
     if market.quantity_step:
         right.metric("Inspected maximum loss", f"{selected.max_loss:,.2f}")
     else:
@@ -88,4 +82,3 @@ def plot_frontier(basis, market, moments, limits, current):
     shape.update_layout(xaxis_title="Price at expiry", yaxis_title="Inspected portfolio", height=330,
                         legend=dict(orientation="h"), margin=dict(t=10, b=35))
     st.plotly_chart(shape, width="stretch")
-    st.caption("The payoff continues linearly beyond the final breakpoint. Inspecting a point leaves your selected trades unchanged.")

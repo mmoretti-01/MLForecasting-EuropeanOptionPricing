@@ -49,14 +49,17 @@ def build_portfolio(rows, ticker, expiry):
 
 
 def edit_portfolio(strategy, ticker, spot, expiry):
-    reset = st.sidebar.button("Clear positions" if strategy == "Custom" else "Reset example")
+    reset = st.button("Clear positions" if strategy == "Custom" else "Reset example")
     # Streamlit applies edits to the original table on every rerun.
     if reset or st.session_state.get("active_strategy") != strategy:
         st.session_state.editor_version = st.session_state.get("editor_version", 0) + 1
+        st.session_state.pop("edited_rows", None)
         st.session_state.active_strategy = strategy
         st.session_state.starting_rows = portfolio_rows(example_portfolio(strategy, ticker, spot, expiry))
 
     key = f"positions_{st.session_state.editor_version}"
+    if key not in st.session_state and "edited_rows" in st.session_state:
+        st.session_state.starting_rows = st.session_state.edited_rows
     columns = {
         "Instrument": st.column_config.SelectboxColumn(options=list(INSTRUMENTS), required=True),
         "Quantity": st.column_config.NumberColumn(default=1.0, required=True),
@@ -64,4 +67,5 @@ def edit_portfolio(strategy, ticker, spot, expiry):
         "Entry price": st.column_config.NumberColumn(min_value=0.0, required=True),
     }
     rows = st.data_editor(st.session_state.starting_rows, column_config=columns, num_rows="dynamic", hide_index=True, width="stretch", key=key)
+    st.session_state.edited_rows = rows
     return build_portfolio(rows, ticker, expiry)

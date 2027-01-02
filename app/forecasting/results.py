@@ -50,8 +50,7 @@ def show_kou_boundaries(counts, windows):
 
 def show_origin_forecast(task, forecast):
     st.subheader("Forecast at selected origin")
-    st.caption(f"{forecast.timestamp:%Y-%m-%d %H:%M} → {forecast.target_end:%Y-%m-%d %H:%M} UTC · "
-               f"Spot {forecast.spot_price:,.4f} · refitted on completed outcomes")
+    st.caption(f"{forecast.timestamp:%Y-%m-%d %H:%M} → {forecast.target_end:%Y-%m-%d %H:%M} UTC")
 
     def display(value):
         if task == "direction":
@@ -69,10 +68,6 @@ def show_origin_forecast(task, forecast):
                 row["Actual price"] = forecast.spot_price * (1 + forecast.actual)
         rows.append(row)
     st.dataframe(rows, hide_index=True, width="stretch")
-    if forecast.actual is None:
-        st.caption("No complete realised outcome is available for this horizon.")
-    if task == "volatility":
-        st.caption("Volatility covers the forecast period. Pricing and strategy annualise it.")
 
 
 def render_ml_results(results: WalkForwardResult):
@@ -81,8 +76,6 @@ def render_ml_results(results: WalkForwardResult):
     final_scores = final_test.scores
     if results.garch_failed:
         st.warning("GARCH did not converge on at least one fit. Failed fits and incomplete validation averages are omitted.")
-    if task != "kou_parameters" and results.latest_forecast:
-        show_origin_forecast(task, results.latest_forecast)
     if task == "kou_parameters":
         rows = []
         for name, value in final_scores.items():
@@ -95,7 +88,6 @@ def render_ml_results(results: WalkForwardResult):
             row[model_name] = format_metric(task, value)
         st.subheader("Final holdout: Kou parameter MAE")
         show_kou_boundaries(results.kou_boundary_counts, results.kou_window_count)
-        st.caption("Lower is better. Persistence uses the current estimate at each forecast date. Scores measure rolling parameter errors, not option price errors.")
         st.dataframe(rows, hide_index=True, width="stretch")
     elif task == "volatility":
         rows = {}
@@ -103,7 +95,6 @@ def render_ml_results(results: WalkForwardResult):
             model_name, metric_name = name.split(" · ")
             rows.setdefault(model_name, {"Model": model_name})[metric_name] = format_score(task, name, value)
         st.subheader("Final holdout comparison")
-        st.caption("MAE is measured in volatility units. Lower QLIKE is better for variance forecasts.")
         st.dataframe(list(rows.values()), hide_index=True, width="stretch")
     else:
         benchmark_scores = [(name, value) for name, value in final_scores.items() if "baseline" in name.lower() or "benchmark" in name.lower()]
@@ -123,17 +114,11 @@ def render_ml_results(results: WalkForwardResult):
                 else:
                     st.metric(name, format_metric(task, value), delta=f"{improvement:+.2f} pp vs baseline")
 
-    task_label = "Kou parameter estimates" if task == "kou_parameters" else task.title()
-    st.caption(
-        f"{results.settings.ticker} · {task_label} · {results.settings.horizon} {results.interval} bars · "
-        f"Features: {', '.join(results.features)}"
-    )
+    if task != "kou_parameters" and results.latest_forecast:
+        show_origin_forecast(task, results.latest_forecast)
+
     test_start = final_test.test_start
     test_end = final_test.test_end
-    st.caption(
-        f"Final test window: {test_start:%Y-%m-%d %H:%M} to {test_end:%Y-%m-%d %H:%M} UTC "
-        f"({final_test.requested_days} requested days)"
-    )
     detail_columns = st.columns(3)
     detail_columns[0].metric("Training rows", f"{final_test.training_rows:,}")
     detail_columns[1].metric("Test rows", f"{final_test.test_rows:,}")
@@ -149,10 +134,8 @@ def render_ml_results(results: WalkForwardResult):
             forecast_rows.append(row)
         st.subheader("Last holdout forecasted Kou parameters")
         st.dataframe(forecast_rows, hide_index=True, width="stretch")
-        st.caption(f"Forecast origin: {forecast.timestamp:%Y-%m-%d %H:%M} UTC · forecast period ends: {forecast.target_end:%Y-%m-%d %H:%M} UTC")
 
     with st.expander("Validation folds and final holdout"):
-        st.caption("Accuracy is higher-is-better; MAE is lower-is-better. Each date range shows the first and last test observations.")
         fold_rows = []
         for fold in results.validation_folds:
             row = {
@@ -183,8 +166,6 @@ def render_volatility_comparison(results):
     st.subheader("Realized volatility model comparison")
     if any(result.garch_failed for result in results.values()):
         st.warning("Some GARCH fits did not converge. Failed fits and incomplete validation averages are omitted.")
-    st.caption("MAE is measured in volatility units. QLIKE scores variance forecasts. Lower is better for both metrics.")
-    st.caption("Within each horizon, every model uses identical walk-forward folds and final test dates. Each horizon has its own forecast origins so its outcomes are fully observed.")
     for section, score_key in (("Average validation scores", "validation_average"), ("Final holdout scores", "final_test")):
         rows = {}
         column_scores = {}
@@ -197,10 +178,10 @@ def render_volatility_comparison(results):
                 row[column] = format_score("volatility", name, value)
                 column_scores.setdefault(column, {})[model_name] = value
 
-        def highlight_best_and_worst(row):
+        def highlight_best_and_worst(row, scores=column_scores):
             styles = []
             for column in row.index:
-                values = column_scores.get(column, {})
+                values = scores.get(column, {})
                 value = values.get(row["Model"])
                 if value is None:
                     styles.append("")
@@ -217,5 +198,3 @@ def render_volatility_comparison(results):
         st.dataframe(table.style.apply(highlight_best_and_worst, axis=1), hide_index=True, width="stretch")
     st.dataframe([{"Horizon": label, "Test rows": run.final_test.test_rows, "Non-overlapping": run.final_test.non_overlapping}
                   for label, run in results.items()], hide_index=True)
-    holdout_windows = ", ".join(f"{horizon}: {result.final_test.test_start:%Y-%m-%d}–{result.final_test.test_end:%Y-%m-%d} UTC" for horizon, result in results.items())
-    st.caption(f"Final holdout windows by horizon · {holdout_windows}")

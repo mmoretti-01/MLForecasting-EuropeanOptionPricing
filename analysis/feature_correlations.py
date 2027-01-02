@@ -33,6 +33,8 @@ def matched_correlation(frame, method, delay):
     if not delay:
         return correlation_matrix(frame, method), len(frame)
 
+    if frame.empty or delay > frame.index[-1] - frame.index[0]:
+        return None, 0
     # Exact times prevent missing candles or overnight gaps from changing the delay.
     times = frame.index.intersection(frame.index - delay)
     if len(times) < 2:
@@ -40,19 +42,14 @@ def matched_correlation(frame, method, delay):
     return correlation_matrix(frame.loc[times], method, frame.loc[times + delay]), len(times)
 
 
-def window_correlations(history, method, delay, duration, bar):
-    """Split the timeline before matching, so pairs never cross a block boundary."""
-    start = history.index[0]
-    end = history.index[-1] + bar
+def window_correlations(history, method, delay, window):
+    """Split complete observations into fixed-size blocks before matching delays."""
+    if window < 3:
+        raise ValueError("The correlation window must contain at least three bars.")
     blocks = []
-    sizes = []
-    while start + duration <= end:
-        left, right = history.index.searchsorted([start, start + duration])
-        block = history.iloc[left:right].dropna()
-        if len(block) >= 3:
-            matrix, pairs = matched_correlation(block, method, delay)
-            if pairs >= 3:
-                blocks.append(matrix)
-                sizes.append(pairs)
-        start += duration
-    return np.asarray(blocks), sizes
+    for start in range(0, len(history) - window + 1, window):
+        block = history.iloc[start:start + window]
+        matrix, pairs = matched_correlation(block, method, delay)
+        if pairs >= 3:
+            blocks.append(matrix)
+    return np.asarray(blocks)

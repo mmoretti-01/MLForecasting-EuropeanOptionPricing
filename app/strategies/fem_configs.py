@@ -8,7 +8,7 @@ from ml.config import load_configs
 from ml.train_models import predict_selected
 
 
-def configured_predictions(tasks, ticker, entry, expiry):
+def configured_predictions(tasks, ticker, entry, expiry, ui=st):
     if not tasks:
         return {}
     if not DATA_FILE.exists():
@@ -24,13 +24,14 @@ def configured_predictions(tasks, ticker, entry, expiry):
         choices = {c.name: c for c in configs if (c.ticker, c.task, c.interval) == (ticker, task, market.interval)}
         if not choices:
             raise ValueError(f"Save a {task} configuration for {ticker} at {market.interval} in Forecasting first.")
-        name = st.sidebar.selectbox(f"{task.title()} configuration", list(choices))
+        name = ui.selectbox(f"{task.title()} configuration", list(choices),
+                            key=f"fem_config_{ticker}_{task}", persist_state="page")
         selected[task] = choices[name]
-        st.sidebar.caption(f"{market.interval} · {choices[name].selected_model.replace('_', ' ').title()}")
+        ui.caption(f"{market.interval} · {choices[name].selected_model.replace('_', ' ').title()}")
 
     # Retain only the selected predictions, never the realised outcomes.
     version = DATA_FILE.stat().st_mtime_ns
-    run = st.sidebar.button("Run forecast", type="primary")
+    run = ui.button("Run forecast", type="primary")
     values = {}
     for task, config in selected.items():
         key = f"fem_prediction_{task}"
@@ -41,7 +42,7 @@ def configured_predictions(tasks, ticker, entry, expiry):
                 st.session_state[key] = (signature, float(value))
         previous, value = st.session_state.get(key, (None, None))
         if previous != signature:
-            st.info("Click Run forecast in the sidebar to evaluate the selected configuration for this chain.")
+            st.info("Click Run forecast to evaluate the selected configuration for this chain.")
             st.stop()
         values[task] = value
     return values

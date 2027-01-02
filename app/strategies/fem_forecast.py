@@ -21,21 +21,20 @@ class ForecastChoice:
     period_volatility: float | None = None
 
 
-def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=True, iv_available=True):
-    st.sidebar.subheader("Forecast")
+def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=True, iv_available=True, ui=st):
     prices = (["Market forward"] if forward_available else []) + ["Manual", "Saved forecast"]
     vols = ["Manual", "Saved forecast"] + (["Market implied"] if iv_available else [])
     if ticker:
         prices.append("Forecast configuration")
         vols.append("Forecast configuration")
-    price_source = st.sidebar.selectbox("Expected terminal price", prices)
-    vol_source = st.sidebar.selectbox("Volatility source", vols)
+    price_source = ui.selectbox("Expected terminal price", prices, key=f"fem_price_{ticker}", persist_state="page")
+    vol_source = ui.selectbox("Volatility source", vols, key=f"fem_vol_{ticker}", persist_state="page")
     choice = ForecastChoice(price_source, vol_source)
     selected = (ticker, entry, expiry) if ticker else None
 
     sources = {"return": price_source, "volatility": vol_source}
     tasks = [task for task, source in sources.items() if source == "Forecast configuration"]
-    values = configured_predictions(tasks, ticker, entry, expiry)
+    values = configured_predictions(tasks, ticker, entry, expiry, ui=ui)
     for task, source in sources.items():
         if source != "Saved forecast":
             continue
@@ -45,10 +44,14 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
         forecast = run.latest_forecast
         key = (run.settings.ticker, forecast.timestamp, forecast.target_end)
         if selected and selected != key:
-            raise ValueError(f"Saved {task} covers {key[0]} from {key[1]:%Y-%m-%d %H:%M} to {key[2]:%Y-%m-%d %H:%M} UTC. "
-                             "Match the ticker, observation and expiry or change the forecast source.")
+            raise ValueError(
+                f"Saved {task} covers {key[0]} from {key[1]:%Y-%m-%d %H:%M} to {key[2]:%Y-%m-%d %H:%M} UTC. "
+                "Match the ticker, observation and expiry or change the forecast source."
+            )
         selected = key
-        model = st.sidebar.selectbox(f"{task.title()} model", list(forecast.predictions))
+        model = ui.selectbox(
+            f"{task.title()} model", list(forecast.predictions), key=f"fem_model_{task}", persist_state="page"
+        )
         values[task] = float(forecast.predictions[model])
         choice.spot = forecast.spot_price
         choice.years = (forecast.target_end - forecast.timestamp) / pd.Timedelta(days=365)
@@ -63,18 +66,37 @@ def forecast_sources(ticker=None, entry=None, expiry=None, forward_available=Tru
 
     if choice.spot is not None and not ticker:
         ticker, entry, expiry = selected
-        st.sidebar.caption(f"{ticker} · {entry:%Y-%m-%d %H:%M} → {expiry:%Y-%m-%d %H:%M} UTC")
+        ui.caption(
+            f"{ticker} · observation {entry:%Y-%m-%d %H:%M} UTC · {expiry_duration((expiry - entry) / pd.Timedelta(days=1))} to expiry"
+        )
     return choice
 
 
-def price_forecast(choice, spot, years, forward, market_vol):
+def price_forecast(choice, spot, years, forward, market_vol, ui=st):
     if choice.price_source == "Manual":
-        mean = st.sidebar.number_input("Expected price at expiration", min_value=0.01, value=float(forward or spot))
+        mean = ui.number_input(
+            "Expected price at expiration",
+            min_value=0.01,
+            value=float(forward or spot),
+            key=f"fem_mean_{forward or spot}",
+            persist_state="page",
+        )
     else:
         mean = forward
 
     if choice.vol_source == "Manual":
-        volatility = st.sidebar.number_input("Forecast volatility (% annual)", min_value=0.1, max_value=300.0, value=45.0, step=1.0) / 100
+        volatility = (
+            ui.number_input(
+                "Forecast volatility (% annual)",
+                min_value=0.1,
+                max_value=300.0,
+                value=45.0,
+                step=1.0,
+                key="fem_manual_vol",
+                persist_state="page",
+            )
+            / 100
+        )
     else:
         volatility = market_vol
     return physical_forecast(spot, years, mean, volatility, choice.simple_return, choice.period_volatility)

@@ -23,7 +23,6 @@ def scenario_axes(forecast, spot, market_vol):
 
 
 def plot_scenarios(basis, result, forecast, spot, market_vol, max_std):
-    st.caption("Keep the trades, entry costs and expiry fixed. Each cell assumes a different lognormal forecast. Each scenario has equal space on the grid regardless of its likelihood.")
     left, right = st.columns(2)
     metric = left.selectbox("Scenario metric", ("Expected profit", "P&L standard deviation", "Absolute Taylor error"))
     method = "Exact"
@@ -44,7 +43,6 @@ def plot_scenarios(basis, result, forecast, spot, market_vol, max_std):
         change = sensitivity.first_order_change if method == "First order" else sensitivity.second_order_change
         estimate = result.expected_profit + change(x[None, :], y[:, None] / 100)
         values = abs(estimate - profit) if metric == "Absolute Taylor error" else estimate
-        st.caption("Taylor estimates are local. Contours always use the exact forecast moments.")
 
     scale = "Viridis"
     lower, upper = 0, max(1e-8, values.max())
@@ -72,8 +70,6 @@ def plot_scenarios(basis, result, forecast, spot, market_vol, max_std):
         contour(risk, max_std, f"Risk limit {max_std:,.2f}", "#2563eb", "dash")
         if risk.min() > max_std:
             st.warning("Every sampled scenario exceeds the P&L standard deviation limit.")
-        elif risk.max() <= max_std:
-            st.caption("Every sampled scenario satisfies the P&L standard deviation limit.")
 
     def marker(mean, volatility, name, symbol, colour):
         if means[0] <= mean <= means[-1] and volatilities[0] <= volatility <= volatilities[-1]:

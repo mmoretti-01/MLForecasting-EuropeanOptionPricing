@@ -58,7 +58,7 @@ def history_rows(market, forecast, validation, origin):
     warmup = warmup_bars(forecast.task, forecast.window, forecast.horizon, forecast.har_windows_days, market.bars_per_day)
     start = times.searchsorted(first) - warmup
     if first < times[0] or (start < 0 and not market.stocks):
-        raise ValueError("Extend the archive or shorten the training history to include the feature lookback.")
+        raise ValueError("Your archive starts too late for the selected training window and feature lookback. Add earlier candles in Archive, or shorten the training window or feature lookback.")
     return slice(max(0, start), stop)
 
 

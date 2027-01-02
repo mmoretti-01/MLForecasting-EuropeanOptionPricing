@@ -47,4 +47,3 @@ def plot_comparison(basis, weights, forecast, market, edge):
     fig.update_xaxes(title_text="Underlying price at expiration", row=3, col=1)
     fig.update_layout(height=830, hovermode="x unified", legend=dict(orientation="h", y=-0.11), margin=dict(t=40, b=30, l=15, r=15))
     st.plotly_chart(fig, width="stretch")
-    st.caption("Green shows where your forecast density is higher, red where it is lower. The dotted lines bound the strike grid used to estimate relative L² projection error.")

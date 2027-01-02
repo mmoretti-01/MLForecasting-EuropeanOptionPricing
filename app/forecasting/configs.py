@@ -12,7 +12,8 @@ def choose_config(ticker, task, interval):
         st.sidebar.warning(f"Could not read forecast configurations. {error}")
         return None
     choices = {c.name: c for c in configs if (c.ticker, c.task, c.interval) == (ticker, task, interval)}
-    name = st.sidebar.selectbox("Forecast configuration", [None, *choices], format_func=lambda value: value or "Custom settings")
+    name = st.sidebar.selectbox("Forecast configuration", [None, *choices], format_func=lambda value: value or "Custom settings",
+                                key=f"forecast_config_{ticker}_{task}_{interval}", persist_state="page")
     config = choices.get(name)
     if config:
         st.sidebar.caption(f"{ticker} · {interval} · {config.selected_model.replace('_', ' ').title()} · {config.window} bars")

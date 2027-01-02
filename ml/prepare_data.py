@@ -15,24 +15,41 @@ from ml.settings import ForecastSettings
 def load_prices(market, target_ticker, related_tickers, rows=slice(None)):
     candles = market.candles(target_ticker).iloc[rows]
     valid = np.isfinite(candles["Close"].to_numpy())
-    prices = {ticker: market.close(ticker).to_numpy()[rows][valid] for ticker in (target_ticker, *related_tickers)}
+    prices = {target_ticker: candles["Close"].to_numpy()[valid]}
+    prices.update({ticker: market.close(ticker).to_numpy()[rows][valid] for ticker in related_tickers})
     return prices, candles.index[valid], candles.loc[valid].reset_index(drop=True)
 
 
 def feature_history(ticker, features, window, interval, data_file, dates):
-    prices, timestamps, candles = load_prices(MarketData(data_file), ticker, ())
-    if len(timestamps) <= window:
-        raise ValueError("Choose a lookback shorter than the available history.")
-
+    market = MarketData(data_file)
+    candles = market.candles(ticker)
+    valid = np.flatnonzero(np.isfinite(candles["Close"].to_numpy()))
+    first = 0
+    if dates:
+        # Slice the valid row numbers before copying the candle columns. String
+        # bounds keep the CLI's date-only end inclusive through the entire day.
+        bounds = candles.index.slice_indexer(str(dates[0]), str(dates[1]))
+        left, right = valid.searchsorted([bounds.start, bounds.stop])
+        if right - left < 2:
+            raise ValueError("Choose a period with at least two saved candles.")
+        first = min(window, left)
+        valid = valid[left - first:right]
+    if len(valid) < 2:
+        raise ValueError("The archive needs at least two usable candles.")
+    candles = candles.iloc[valid]
+    timestamps = candles.index
+    prices = {ticker: candles["Close"].to_numpy()}
+    candles = candles.reset_index(drop=True)
+    # A shorter history yields no complete rolling values. Unwindowed features
+    # such as volume and simple returns can still be displayed.
+    window = min(window, len(candles))
     required = set(features)
     frame = build_past_features(prices, timestamps, ticker, (), window, 1, interval_to_minutes(interval), (), required)
     add_candle_features(frame, candles, required, window)
+    if "volume" in required:
+        frame["volume"] = candles["Volume"].to_numpy()
 
-    # Slice after calculating the features so earlier candles warm up the window.
-    frame = frame.set_index("timestamp")
-    frame = frame[list(features)]
-    if dates:
-        frame = frame.loc[str(dates[0]):str(dates[1])]
+    frame = frame.set_index("timestamp").iloc[first:][list(features)]
     if frame.empty or (frame.count() < 2).any():
         raise ValueError("Each feature needs at least two values. Extend the date range or shorten the lookback.")
     return frame

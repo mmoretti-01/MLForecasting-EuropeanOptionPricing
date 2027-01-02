@@ -34,13 +34,13 @@ def plot_portfolio(portfolio, spot):
     levels = {price for pair in ranges for price in pair if isfinite(price)}
     anchors = {spot, *strikes, *levels}
 
-    st.sidebar.subheader("Chart range")
+    st.subheader("Chart range")
     padding = 0.15 * spot
     spot_min = max(0.0, min(anchors) - padding)
     spot_max = max(anchors) + padding
-    if not st.sidebar.checkbox("Automatic range", value=True):
-        spot_min = st.sidebar.number_input("Minimum spot price", min_value=0.0, value=spot_min, key="strategy_min")
-        spot_max = st.sidebar.number_input("Maximum spot price", min_value=0.0, value=spot_max, key="strategy_max")
+    if not st.checkbox("Automatic range", value=True):
+        spot_min = st.number_input("Minimum spot price", min_value=0.0, value=spot_min, key="strategy_min")
+        spot_max = st.number_input("Maximum spot price", min_value=0.0, value=spot_max, key="strategy_max")
         if spot_min >= spot_max:
             st.warning("Choose a maximum spot price above the minimum.")
             return

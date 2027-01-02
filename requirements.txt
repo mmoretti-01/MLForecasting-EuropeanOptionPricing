@@ -8,5 +8,5 @@ pyarrow
 requests
 scikit-learn
 scipy
-streamlit
+streamlit>=1.68
 yfinance

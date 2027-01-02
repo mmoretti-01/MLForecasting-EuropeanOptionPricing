@@ -1,4 +1,4 @@
-# No Idea
+# Degenerate gambling
 
 Install the project's dependencies from the Quant folder:
 
@@ -6,14 +6,18 @@ Install the project's dependencies from the Quant folder:
 python -m pip install -r requirements.txt
 ```
 
+Run the local regression checks from the Quant folder with `make cpp` followed by
+`python -m unittest discover -s tests`. The tests use synthetic data and require no downloads.
+
 Start the local browser app from the Quant folder:
 
 ```bash
 python -m streamlit run app/app.py
 ```
 
-Streamlit prints a local address and normally opens it in your browser. The app starts on **Strategy**. Choose
-**Archive** to select stocks or crypto, tickers, bar interval, and how much
+Streamlit prints a local address and normally opens it in your browser. The home screen shows seven clickable workspace cards. Use **Home** in the sidebar to return and select another workspace.
+
+Choose **Archive** to select stocks or crypto, tickers, bar interval, and how much
 history to keep. Plot and ML pages read the saved archive, so run **Update
 archive** there when you want to download or extend data. For ML, a progress
 bar reports completed validation and final test runs. Option pricing separates
@@ -29,19 +33,19 @@ Check the ticker, pricing date and expiry before comparing quotes. Kou also
 offers the latest saved bar, and Heston lets you select a valid test date.
 Manual pricing and historical Heston estimates work without a saved forecast.
 
-Choose **Strategy** for manual expiration analysis without an archive.
+Choose **Strategy → Portfolio editor** for manual expiration analysis without an archive.
 Start with a covered call, protective put, long straddle or an empty custom
 portfolio. Edit the table to change positions, add a row at the bottom or
 select rows to delete. Changing strategy replaces the table. Use **Reset
 example** to rebuild a preset at the current spot. All premiums are examples.
 
-The expiration chart updates with the table. Hover to inspect values or
+Open **Results** to see the expiration chart. Hover to inspect values or
 toggle individual legs, payoff, strikes and break-even prices. Clear
-**Automatic range** in the sidebar to choose your own price limits.
+**Automatic range** under **Chart range** to choose your own price limits.
 
-Choose **Strategy → FEM playground** to optimise calls, puts and spot together
+Choose **Strategy → FEM Optimiser** to optimise calls, puts and spot together
 at one expiry. The optimiser chooses signed quantities and the payoff shape
-simultaneously. **Option quotes and positions** shows the actual replication.
+simultaneously. **Results → Positions** shows the actual replication.
 Payoff slopes can continue beyond the outer strikes. A finite loss cap
 rules out an uncovered short spot or call position.
 
@@ -57,7 +61,7 @@ fixed entry fee and per-type size limit. A forecast matching the simulated
 market gives zero expected profit before costs. Historical quotes can differ
 from a single lognormal market curve. Purchases use asks and sales use bids.
 
-### Forecast moments in the FEM playground
+### Forecast moments in the FEM Optimiser
 
 The lognormal forecast computes the first two payoff moments analytically.
 P&L standard deviation uses the same forecast as expected profit. Fixed entry
@@ -92,14 +96,14 @@ of losses, taking only the required share of any tie at the cutoff. Both
 metrics use signed loss (negative P&L) and include entry costs. Changing the
 confidence level does not change the optimiser.
 
-Under **Portfolio construction**, enable **Limit P&L standard deviation**
+Under **Constraints**, enable **Limit P&L standard deviation**
 to cap forecast risk at expiry. The limit defaults to 500 when enabled.
 Zero requires constant P&L under the forecast. Continuous portfolios use a second-order cone for
 the risk limit. Discrete option lots use successive linear risk constraints
 while the spot position stays continuous.
 
 For discrete lots, **Portfolio search time (seconds)** sets a 10, 30 or
-60 second search budget. If the search times out, the playground can show
+60 second search budget. If the search times out, the optimiser can show
 a **Feasible, optimality unproven** result after checking the final trades against your limits.
 Its expected profit may be below the optimum. Increase the search time to
 try again. Backtests still skip timed-out solves and the frontier flags
@@ -173,11 +177,11 @@ If a traded strike lacks a midpoint, the spread cost is unknown but the
 net entry cost still uses the available quote. Each buy is capped by the displayed ask size and each sale by the bid
 size. Historical markets use these sizes directly.
 
-Under Strategies → FEM Playground → Historical market, select a saved
+Under Strategy → FEM Optimiser → Historical market, select a saved
 observation and expiry. The last completed Binance BTCUSDT or ETHUSDT close
 within one bar of entry supplies a USD proxy (1 USDT ≈ 1 USD). Override
 it with the Deribit index if available. If no local close qualifies, fetch
-one minute into the current session or enter a price manually. The playground uses USD accounting. Historical buys and sales use an
+one minute into the current session or enter a price manually. The optimiser uses USD accounting. Historical buys and sales use an
 editable increment (default 0.1 BTC contracts or 1 ETH contract). Confirm
 the historical trading rules before relying on these assumptions.
 The dashed pricing density uses a forward and interpolated ATM mark IV.
@@ -186,8 +190,8 @@ It does not replay fills or model coin settlement.
 
 ### Forecast at a chosen time
 
-For Direction, Return or Volatility, choose the latest close, a custom
-UTC timestamp, or a saved BTC or ETH option snapshot. A snapshot sets the
+For Direction, Return or Volatility, the UTC date and time default to the latest close.
+Choose another close or a saved BTC or ETH option snapshot. A snapshot sets the
 horizon from its expiry. Otherwise choose bars or days. The spot archive
 must cover the origin and enough earlier data for features and training.
 
@@ -205,7 +209,7 @@ outcome through 21 February appears only if available. Pick the model
 manually using the validation results. The final test measures performance
 independently when kept out of model selection.
 
-### Saved forecasts in the FEM Playground
+### Saved forecasts in the FEM Optimiser
 
 Run Return and/or Volatility in Forecasting. The session keeps the latest
 run of each task. Choose **Saved forecast** independently for price
@@ -243,7 +247,7 @@ settings only.
 Select a saved configuration in the sidebar for the same ticker, target
 and bar interval. Choose a new origin and horizon, then run the analysis.
 If the saved windows are too short for the horizon, choose a shorter
-horizon or create a new configuration. In the historical FEM Playground choose **Forecast configuration**
+horizon or create a new configuration. In the historical FEM Optimiser choose **Forecast configuration**
 for expected price, volatility or both. Select the matching configurations
 and click **Run forecast**. Changing trading limits reuses the predictions.
 **Saved forecast** continues to use the latest Forecasting run in this session.
